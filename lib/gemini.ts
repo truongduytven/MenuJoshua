@@ -260,6 +260,9 @@ export async function suggestRouteWithGemini(
     id: c.id,
     name: c.name,
     address: c.address,
+    ...(typeof c.latitude === 'number' && typeof c.longitude === 'number'
+      ? { latitude: c.latitude, longitude: c.longitude }
+      : {}),
     category: getCategoryMeta(c.category).id,
     eaten: c.eaten,
     isFavorite: Boolean(c.isFavorite),

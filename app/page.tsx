@@ -17,6 +17,7 @@ import {
   fetchRestaurantsApi,
   uploadImageApi,
   classifyRestaurantApi,
+  resolveGoogleMapsApi,
   saveRestaurantApi,
   updateRestaurantApi,
   deleteRestaurantApi,
@@ -233,6 +234,25 @@ function MainApp() {
 
     try {
       let itemToSave = item;
+      if (
+        itemToSave.mapUrl &&
+        (!itemToSave.address || itemToSave.latitude == null || itemToSave.longitude == null)
+      ) {
+        try {
+          const resolved = await resolveGoogleMapsApi(itemToSave.mapUrl);
+          itemToSave = {
+            ...itemToSave,
+            mapUrl: resolved.mapUrl || itemToSave.mapUrl,
+            address: itemToSave.address || resolved.address || '',
+            latitude: itemToSave.latitude ?? resolved.latitude,
+            longitude: itemToSave.longitude ?? resolved.longitude,
+            province: itemToSave.province || resolved.province,
+          };
+        } catch (err) {
+          console.warn('Could not auto-resolve map link before save:', err);
+        }
+      }
+
       if (imageFile) {
         const uploadedUrl = await uploadImageApi(imageFile, item.id);
         itemToSave = { ...itemToSave, imageUrl: uploadedUrl };

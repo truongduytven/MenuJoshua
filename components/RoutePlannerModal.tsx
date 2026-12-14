@@ -236,6 +236,8 @@ export function RoutePlannerModal({
     resolvedStops.map((s) => ({
       name: s.restaurant.name,
       address: s.restaurant.address,
+      latitude: s.restaurant.latitude,
+      longitude: s.restaurant.longitude,
     }))
   );
 

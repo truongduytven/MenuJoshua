@@ -13,9 +13,11 @@ import {
   CheckCircle2,
   CircleDot,
   ChevronDown,
+  Navigation,
+  Loader2,
 } from 'lucide-react';
 import { FOOD_PRESET_IMAGES } from '@/lib/storage';
-import { MAX_IMAGE_BYTES } from '@/lib/api';
+import { MAX_IMAGE_BYTES, resolveGoogleMapsApi } from '@/lib/api';
 import { soundManager } from '@/lib/audio';
 import { DEFAULT_PROVINCE_ID, PROVINCES, normalizeProvinceId } from '@/lib/provinces';
 
@@ -36,6 +38,11 @@ export function AddEditRestaurantModal({
 }: AddEditRestaurantModalProps) {
   const [name, setName] = useState('');
   const [address, setAddress] = useState('');
+  const [mapUrl, setMapUrl] = useState('');
+  const [latitude, setLatitude] = useState<number | undefined>(undefined);
+  const [longitude, setLongitude] = useState<number | undefined>(undefined);
+  const [isResolvingMap, setIsResolvingMap] = useState(false);
+  const [mapResolveError, setMapResolveError] = useState<string | null>(null);
   const [province, setProvince] = useState(DEFAULT_PROVINCE_ID);
   const [imageUrl, setImageUrl] = useState('');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -65,9 +72,14 @@ export function AddEditRestaurantModal({
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
     }
+    setMapResolveError(null);
+    setIsResolvingMap(false);
     if (initialData) {
       setName(initialData.name || '');
       setAddress(initialData.address || '');
+      setMapUrl(initialData.mapUrl || '');
+      setLatitude(initialData.latitude);
+      setLongitude(initialData.longitude);
       setProvince(normalizeProvinceId(initialData.province));
       setImageUrl(initialData.imageUrl || '');
       setEaten(initialData.eaten || false);
@@ -75,6 +87,9 @@ export function AddEditRestaurantModal({
     } else {
       setName('');
       setAddress('');
+      setMapUrl('');
+      setLatitude(undefined);
+      setLongitude(undefined);
       setProvince(DEFAULT_PROVINCE_ID);
       setImageUrl('');
       setEaten(false);
@@ -158,6 +173,40 @@ export function AddEditRestaurantModal({
     }
   };
 
+  const handleResolveMapLink = async (rawLink: string) => {
+    const trimmed = rawLink.trim();
+    if (!trimmed) return;
+
+    setMapResolveError(null);
+    setIsResolvingMap(true);
+    try {
+      const resolved = await resolveGoogleMapsApi(trimmed);
+      if (resolved.mapUrl) {
+        setMapUrl(resolved.mapUrl);
+      }
+      if (resolved.address) {
+        setAddress(resolved.address);
+      }
+      if (resolved.latitude !== undefined && resolved.longitude !== undefined) {
+        setLatitude(resolved.latitude);
+        setLongitude(resolved.longitude);
+      }
+      if (resolved.province) {
+        setProvince(normalizeProvinceId(resolved.province));
+      }
+      if (!name.trim() && resolved.suggestedName) {
+        setName(resolved.suggestedName);
+      }
+      soundManager.playSuccessChime();
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : 'Không lấy được địa chỉ từ link Google Maps.';
+      setMapResolveError(msg);
+    } finally {
+      setIsResolvingMap(false);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim() || isSaving) return;
@@ -168,6 +217,9 @@ export function AddEditRestaurantModal({
       address: address.trim(),
       province: normalizeProvinceId(province),
       category: initialData?.category,
+      mapUrl: mapUrl.trim() || undefined,
+      latitude,
+      longitude,
       imageUrl: selectedFile ? '' : imageUrl.trim(),
       eaten,
       eatenAt: eaten ? initialData?.eatenAt || new Date().toISOString() : undefined,
@@ -396,8 +448,69 @@ export function AddEditRestaurantModal({
             </div>
 
             <div>
+              <div className="flex items-center justify-between mb-1">
+                <label className="block font-bold text-xs text-[var(--color-text-primary)]">
+                  Link Google Maps (nhập map tự lấy địa chỉ &amp; tọa độ)
+                </label>
+                {latitude !== undefined && longitude !== undefined && (
+                  <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
+                    ✓ {latitude.toFixed(4)}, {longitude.toFixed(4)}
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                <div className="relative flex-1">
+                  <Navigation className="w-4 h-4 text-[var(--color-primary)] absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={mapUrl}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setMapUrl(val);
+                      setMapResolveError(null);
+                      if (!val.trim()) {
+                        setLatitude(undefined);
+                        setLongitude(undefined);
+                      }
+                    }}
+                    onPaste={(e) => {
+                      const pasted = e.clipboardData.getData('text');
+                      if (
+                        pasted &&
+                        (/maps\.app\.goo\.gl|google\.com\/maps|goo\.gl\/maps/i.test(pasted) ||
+                          /^-?\d{1,2}\.\d+\s*,\s*-?\d{1,3}\.\d+$/.test(pasted.trim()))
+                      ) {
+                        setTimeout(() => handleResolveMapLink(pasted), 30);
+                      }
+                    }}
+                    placeholder="Dán link Google Maps (maps.app.goo.gl/... hoặc google.com/maps/...)"
+                    className="w-full pl-9 pr-3.5 py-2.5 rounded-xl bg-[var(--color-surface)] border border-[var(--color-border)] text-xs text-[var(--color-text-primary)] focus:outline-none focus:border-[var(--color-primary)]"
+                  />
+                </div>
+                <button
+                  type="button"
+                  disabled={!mapUrl.trim() || isResolvingMap}
+                  onClick={() => handleResolveMapLink(mapUrl)}
+                  className="px-3 py-2.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-subtle)] hover:border-[var(--color-primary)] text-xs font-bold text-[var(--color-primary)] flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-40 cursor-pointer"
+                >
+                  {isResolvingMap ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>Đang lấy...</span>
+                    </>
+                  ) : (
+                    <span>Lấy địa chỉ</span>
+                  )}
+                </button>
+              </div>
+              {mapResolveError && (
+                <p className="text-[11px] font-semibold text-rose-500 mt-1">{mapResolveError}</p>
+              )}
+            </div>
+
+            <div>
               <label className="block font-bold text-xs text-[var(--color-text-primary)] mb-1">
-                Địa chỉ quán
+                Địa chỉ quán (tự điền từ Map hoặc nhập tay)
               </label>
               <div className="relative">
                 <MapPin className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />

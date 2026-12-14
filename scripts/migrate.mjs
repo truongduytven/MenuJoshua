@@ -51,6 +51,9 @@ async function migrate() {
       address TEXT DEFAULT '',
       province VARCHAR(16) NOT NULL DEFAULT '79',
       category VARCHAR(32) NOT NULL DEFAULT '',
+      map_url TEXT DEFAULT '',
+      latitude DOUBLE PRECISION,
+      longitude DOUBLE PRECISION,
       image_url TEXT DEFAULT '',
       note TEXT,
       is_favorite BOOLEAN DEFAULT FALSE,
@@ -70,7 +73,22 @@ async function migrate() {
     ADD COLUMN IF NOT EXISTS category VARCHAR(32) NOT NULL DEFAULT '';
   `;
 
-  console.log('✓ Table "restaurants", column "province" and column "category" are ready!');
+  await sql`
+    ALTER TABLE restaurants
+    ADD COLUMN IF NOT EXISTS map_url TEXT DEFAULT '';
+  `;
+
+  await sql`
+    ALTER TABLE restaurants
+    ADD COLUMN IF NOT EXISTS latitude DOUBLE PRECISION;
+  `;
+
+  await sql`
+    ALTER TABLE restaurants
+    ADD COLUMN IF NOT EXISTS longitude DOUBLE PRECISION;
+  `;
+
+  console.log('✓ Table "restaurants", columns "province", "category", "map_url", "latitude", "longitude" are ready!');
 
   // Backfill existing records with missing/empty province (or all records with --force-hcm) to TP.HCM ('79')
   const updatedRows = forceHcm
@@ -92,11 +110,12 @@ async function migrate() {
     SELECT
       count(*) AS total,
       count(*) FILTER (WHERE province = '79') AS hcm_count,
-      count(*) FILTER (WHERE category IS NULL OR TRIM(category) = '') AS unclassified_count
+      count(*) FILTER (WHERE category IS NULL OR TRIM(category) = '') AS unclassified_count,
+      count(*) FILTER (WHERE latitude IS NULL OR longitude IS NULL) AS ungeocoded_count
     FROM restaurants;
   `;
   console.log(
-    `✓ Current restaurant count in DB: ${stats[0].total} (TP.HCM: ${stats[0].hcm_count}, Chưa phân loại: ${stats[0].unclassified_count})`
+    `✓ Current restaurant count in DB: ${stats[0].total} (TP.HCM: ${stats[0].hcm_count}, Chưa phân loại: ${stats[0].unclassified_count}, Chưa có tọa độ: ${stats[0].ungeocoded_count})`
   );
 
   console.log('Migration completed successfully.');

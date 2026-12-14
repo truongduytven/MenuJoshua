@@ -22,6 +22,7 @@ import {
 import { soundManager } from '@/lib/audio';
 import { getProvinceLabel } from '@/lib/provinces';
 import { getCategoryMeta } from '@/lib/categories';
+import { getRestaurantMapsUrl } from '@/lib/gmaps-parser';
 
 interface QuizletCardDeckProps {
   restaurants: Restaurant[];
@@ -228,10 +229,7 @@ export function QuizletCardDeck({
     setDragX(0);
   };
 
-  const getGoogleMapsDirectionsUrl = (res: Restaurant) => {
-    const query = encodeURIComponent(`${res.name} ${res.address}`.trim());
-    return `https://www.google.com/maps/search/?api=1&query=${query}`;
-  };
+  const getGoogleMapsDirectionsUrl = (res: Restaurant) => getRestaurantMapsUrl(res);
 
   return (
     <div className="w-full max-w-xl mx-auto py-2 px-2 sm:px-4 space-y-4">

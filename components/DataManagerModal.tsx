@@ -158,6 +158,15 @@ export function DataManagerModal({
           const category = isValidCategoryId(rawCategory)
             ? normalizeCategoryId(rawCategory)
             : undefined;
+          const mapUrl = String(item.mapUrl || item.map_url || '').trim() || undefined;
+          const latitude =
+            item.latitude !== undefined && item.latitude !== null && Number.isFinite(Number(item.latitude))
+              ? Number(item.latitude)
+              : undefined;
+          const longitude =
+            item.longitude !== undefined && item.longitude !== null && Number.isFinite(Number(item.longitude))
+              ? Number(item.longitude)
+              : undefined;
           const imageUrl = String(item.imageUrl || item.image || item.image_url || item.url || item.photo || '').trim();
 
           return {
@@ -166,6 +175,9 @@ export function DataManagerModal({
             address,
             province,
             ...(category ? { category } : {}),
+            ...(mapUrl ? { mapUrl } : {}),
+            ...(latitude !== undefined ? { latitude } : {}),
+            ...(longitude !== undefined ? { longitude } : {}),
             imageUrl,
             note: item.note ? String(item.note).trim() : undefined,
             eaten: Boolean(item.eaten),
@@ -209,13 +221,18 @@ export function DataManagerModal({
   // Copy JSON to clipboard
   const handleCopyJson = () => {
     soundManager.playClick();
-    const cleanData = restaurants.map(({ name, address, province, category, imageUrl }) => ({
-      name,
-      address,
-      province: province || DEFAULT_PROVINCE_ID,
-      ...(category ? { category } : {}),
-      imageUrl,
-    }));
+    const cleanData = restaurants.map(
+      ({ name, address, province, category, mapUrl, latitude, longitude, imageUrl }) => ({
+        name,
+        address,
+        province: province || DEFAULT_PROVINCE_ID,
+        ...(category ? { category } : {}),
+        ...(mapUrl ? { mapUrl } : {}),
+        ...(latitude !== undefined ? { latitude } : {}),
+        ...(longitude !== undefined ? { longitude } : {}),
+        imageUrl,
+      })
+    );
     navigator.clipboard.writeText(JSON.stringify(cleanData, null, 2));
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
@@ -228,13 +245,18 @@ export function DataManagerModal({
   // Download JSON file
   const handleDownloadJson = () => {
     soundManager.playClick();
-    const cleanData = restaurants.map(({ name, address, province, category, imageUrl }) => ({
-      name,
-      address,
-      province: province || DEFAULT_PROVINCE_ID,
-      ...(category ? { category } : {}),
-      imageUrl,
-    }));
+    const cleanData = restaurants.map(
+      ({ name, address, province, category, mapUrl, latitude, longitude, imageUrl }) => ({
+        name,
+        address,
+        province: province || DEFAULT_PROVINCE_ID,
+        ...(category ? { category } : {}),
+        ...(mapUrl ? { mapUrl } : {}),
+        ...(latitude !== undefined ? { latitude } : {}),
+        ...(longitude !== undefined ? { longitude } : {}),
+        imageUrl,
+      })
+    );
     const dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(cleanData, null, 2));
     const downloadAnchor = document.createElement('a');
     downloadAnchor.setAttribute('href', dataStr);
@@ -547,13 +569,18 @@ export function DataManagerModal({
               <div className="relative">
                 <pre className="w-full max-h-72 overflow-y-auto p-4 rounded-2xl bg-[var(--color-surface-subtle)] border border-[var(--color-border)] text-xs font-mono text-[var(--color-text-primary)] leading-relaxed select-all no-scrollbar">
                   {JSON.stringify(
-                    restaurants.map(({ name, address, province, category, imageUrl }) => ({
-                      name,
-                      address,
-                      province: province || DEFAULT_PROVINCE_ID,
-                      ...(category ? { category } : {}),
-                      imageUrl,
-                    })),
+                    restaurants.map(
+                      ({ name, address, province, category, mapUrl, latitude, longitude, imageUrl }) => ({
+                        name,
+                        address,
+                        province: province || DEFAULT_PROVINCE_ID,
+                        ...(category ? { category } : {}),
+                        ...(mapUrl ? { mapUrl } : {}),
+                        ...(latitude !== undefined ? { latitude } : {}),
+                        ...(longitude !== undefined ? { longitude } : {}),
+                        imageUrl,
+                      })
+                    ),
                     null,
                     2
                   )}

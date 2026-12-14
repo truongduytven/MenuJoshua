@@ -31,6 +31,19 @@ export async function PUT(
       body.category !== undefined
         ? normalizeCategoryId(body.category)
         : normalizeCategoryId(current.category);
+    const mapUrl = body.mapUrl !== undefined ? (body.mapUrl || '') : (current.map_url || '');
+    const latitude =
+      body.latitude !== undefined
+        ? body.latitude !== null
+          ? Number(body.latitude)
+          : null
+        : current.latitude;
+    const longitude =
+      body.longitude !== undefined
+        ? body.longitude !== null
+          ? Number(body.longitude)
+          : null
+        : current.longitude;
     const imageUrl =
       body.imageUrl !== undefined
         ? await resolveRestaurantImageUrl(body.imageUrl, id)
@@ -53,6 +66,9 @@ export async function PUT(
         address = ${address},
         province = ${province},
         category = ${category},
+        map_url = ${mapUrl},
+        latitude = ${latitude},
+        longitude = ${longitude},
         image_url = ${imageUrl},
         note = ${note || null},
         is_favorite = ${isFavorite},

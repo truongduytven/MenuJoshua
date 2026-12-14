@@ -19,6 +19,7 @@ import {
 import { soundManager } from '@/lib/audio';
 import { getProvinceLabel } from '@/lib/provinces';
 import { getCategoryMeta } from '@/lib/categories';
+import { getRestaurantMapsUrl } from '@/lib/gmaps-parser';
 
 interface RestaurantCardProps {
   restaurant: Restaurant;
@@ -212,7 +213,7 @@ export function RestaurantCard({
                 </button>
 
                 <a
-                  href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${restaurant.name} ${restaurant.address}`.trim())}`}
+                  href={getRestaurantMapsUrl(restaurant)}
                   target="_blank"
                   rel="noopener noreferrer"
                   onClick={() => setShowMenu(false)}

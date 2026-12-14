@@ -5,6 +5,7 @@ import { DEFAULT_PROVINCE_ID, normalizeProvinceId } from '@/lib/provinces';
 import { isValidCategoryId, normalizeCategoryId } from '@/lib/categories';
 import { classifyRestaurantWithGemini } from '@/lib/gemini';
 import { requirePrivateKeyResponse } from '@/lib/auth';
+import { resolveGoogleMapsInput } from '@/lib/maps-resolver';
 import { Restaurant } from '@/types/restaurant';
 
 // Helper to convert DB snake_case row to Restaurant type
@@ -15,6 +16,9 @@ export function mapRowToRestaurant(row: any): Restaurant {
     address: row.address || '',
     province: normalizeProvinceId(row.province),
     category: normalizeCategoryId(row.category),
+    mapUrl: row.map_url || undefined,
+    latitude: row.latitude != null ? Number(row.latitude) : undefined,
+    longitude: row.longitude != null ? Number(row.longitude) : undefined,
     imageUrl: row.image_url || '',
     note: row.note || undefined,
     isFavorite: Boolean(row.is_favorite),
@@ -33,6 +37,9 @@ async function ensureTable() {
       address TEXT DEFAULT '',
       province VARCHAR(16) NOT NULL DEFAULT '79',
       category VARCHAR(32) NOT NULL DEFAULT '',
+      map_url TEXT DEFAULT '',
+      latitude DOUBLE PRECISION,
+      longitude DOUBLE PRECISION,
       image_url TEXT DEFAULT '',
       note TEXT,
       is_favorite BOOLEAN DEFAULT FALSE,
@@ -49,6 +56,18 @@ async function ensureTable() {
     ALTER TABLE restaurants
     ADD COLUMN IF NOT EXISTS category VARCHAR(32) NOT NULL DEFAULT '';
   `;
+  await sql`
+    ALTER TABLE restaurants
+    ADD COLUMN IF NOT EXISTS map_url TEXT DEFAULT '';
+  `;
+  await sql`
+    ALTER TABLE restaurants
+    ADD COLUMN IF NOT EXISTS latitude DOUBLE PRECISION;
+  `;
+  await sql`
+    ALTER TABLE restaurants
+    ADD COLUMN IF NOT EXISTS longitude DOUBLE PRECISION;
+  `;
 }
 
 // GET /api/restaurants
@@ -56,7 +75,7 @@ export async function GET() {
   try {
     await ensureTable();
     const rows = await sql`
-      SELECT id, name, address, province, category, image_url, note, is_favorite, eaten, eaten_at, created_at 
+      SELECT id, name, address, province, category, map_url, latitude, longitude, image_url, note, is_favorite, eaten, eaten_at, created_at 
       FROM restaurants 
       ORDER BY created_at DESC;
     `;
@@ -71,14 +90,38 @@ export async function GET() {
   }
 }
 
-// Resolve ID, timestamps, AI category classification, and upload base64 imageUrl to Cloudinary if needed
+// Resolve ID, map coordinates/address, timestamps, AI category classification, and upload base64 imageUrl to Cloudinary if needed
 async function prepareRestaurantForDb(item: Restaurant) {
   const id = item.id || `res_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
   const name = (item.name || '').trim();
-  const address = (item.address || '').trim();
+  let address = (item.address || '').trim();
+  let mapUrl = (item.mapUrl || '').trim();
+  let latitude =
+    typeof item.latitude === 'number' && Number.isFinite(item.latitude)
+      ? item.latitude
+      : null;
+  let longitude =
+    typeof item.longitude === 'number' && Number.isFinite(item.longitude)
+      ? item.longitude
+      : null;
+  let provinceInput = item.province;
+
+  if (mapUrl && (!address || latitude === null || longitude === null)) {
+    try {
+      const resolved = await resolveGoogleMapsInput(mapUrl);
+      mapUrl = resolved.mapUrl || mapUrl;
+      if (!address && resolved.address) address = resolved.address;
+      if (latitude === null && resolved.latitude !== undefined) latitude = resolved.latitude;
+      if (longitude === null && resolved.longitude !== undefined) longitude = resolved.longitude;
+      if (!provinceInput && resolved.province) provinceInput = resolved.province;
+    } catch (err) {
+      console.warn('Could not auto-resolve mapUrl in prepareRestaurantForDb:', err);
+    }
+  }
+
   const note = item.note ? item.note.trim() : null;
   const imageUrl = await resolveRestaurantImageUrl(item.imageUrl, id);
-  const province = normalizeProvinceId(item.province || DEFAULT_PROVINCE_ID);
+  const province = normalizeProvinceId(provinceInput || DEFAULT_PROVINCE_ID);
   const category = isValidCategoryId(item.category)
     ? item.category
     : await classifyRestaurantWithGemini({ name, address, note: note || '' });
@@ -95,6 +138,9 @@ async function prepareRestaurantForDb(item: Restaurant) {
     address,
     province,
     category,
+    mapUrl,
+    latitude,
+    longitude,
     imageUrl,
     note,
     isFavorite: Boolean(item.isFavorite),
@@ -126,13 +172,16 @@ export async function POST(req: NextRequest) {
 
       for (const prepared of preparedItems) {
         await sql`
-          INSERT INTO restaurants (id, name, address, province, category, image_url, note, is_favorite, eaten, eaten_at, created_at)
+          INSERT INTO restaurants (id, name, address, province, category, map_url, latitude, longitude, image_url, note, is_favorite, eaten, eaten_at, created_at)
           VALUES (
             ${prepared.id},
             ${prepared.name},
             ${prepared.address},
             ${prepared.province},
             ${prepared.category},
+            ${prepared.mapUrl},
+            ${prepared.latitude},
+            ${prepared.longitude},
             ${prepared.imageUrl},
             ${prepared.note},
             ${prepared.isFavorite},
@@ -153,13 +202,16 @@ export async function POST(req: NextRequest) {
       for (const item of items) {
         const prepared = await prepareRestaurantForDb(item);
         await sql`
-          INSERT INTO restaurants (id, name, address, province, category, image_url, note, is_favorite, eaten, eaten_at, created_at)
+          INSERT INTO restaurants (id, name, address, province, category, map_url, latitude, longitude, image_url, note, is_favorite, eaten, eaten_at, created_at)
           VALUES (
             ${prepared.id},
             ${prepared.name},
             ${prepared.address},
             ${prepared.province},
             ${prepared.category},
+            ${prepared.mapUrl},
+            ${prepared.latitude},
+            ${prepared.longitude},
             ${prepared.imageUrl},
             ${prepared.note},
             ${prepared.isFavorite},
@@ -172,6 +224,9 @@ export async function POST(req: NextRequest) {
             address = EXCLUDED.address,
             province = EXCLUDED.province,
             category = EXCLUDED.category,
+            map_url = EXCLUDED.map_url,
+            latitude = EXCLUDED.latitude,
+            longitude = EXCLUDED.longitude,
             image_url = EXCLUDED.image_url,
             note = EXCLUDED.note,
             is_favorite = EXCLUDED.is_favorite,
@@ -193,13 +248,16 @@ export async function POST(req: NextRequest) {
     const prepared = await prepareRestaurantForDb(item);
 
     await sql`
-      INSERT INTO restaurants (id, name, address, province, category, image_url, note, is_favorite, eaten, eaten_at, created_at)
+      INSERT INTO restaurants (id, name, address, province, category, map_url, latitude, longitude, image_url, note, is_favorite, eaten, eaten_at, created_at)
       VALUES (
         ${prepared.id},
         ${prepared.name},
         ${prepared.address},
         ${prepared.province},
         ${prepared.category},
+        ${prepared.mapUrl},
+        ${prepared.latitude},
+        ${prepared.longitude},
         ${prepared.imageUrl},
         ${prepared.note},
         ${prepared.isFavorite},
@@ -212,6 +270,9 @@ export async function POST(req: NextRequest) {
         address = EXCLUDED.address,
         province = EXCLUDED.province,
         category = EXCLUDED.category,
+        map_url = EXCLUDED.map_url,
+        latitude = EXCLUDED.latitude,
+        longitude = EXCLUDED.longitude,
         image_url = EXCLUDED.image_url,
         note = EXCLUDED.note,
         is_favorite = EXCLUDED.is_favorite,

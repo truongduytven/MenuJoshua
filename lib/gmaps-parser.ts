@@ -1,9 +1,11 @@
 /**
- * Helper to parse information from various Google Maps URL formats
+ * Parse restaurant name, address, and coordinates from Google Maps URLs or plain "lat, lng" text.
  */
 export function parseGoogleMapsUrl(url: string): {
   name?: string;
   address?: string;
+  latitude?: number;
+  longitude?: number;
   cleanUrl: string;
 } {
   const trimmed = url.trim();
@@ -13,6 +15,53 @@ export function parseGoogleMapsUrl(url: string): {
 
   let name: string | undefined;
   let address: string | undefined;
+  let latitude: number | undefined;
+  let longitude: number | undefined;
+
+  const isValidCoords = (lat: number, lng: number) =>
+    Number.isFinite(lat) &&
+    Number.isFinite(lng) &&
+    lat >= -90 &&
+    lat <= 90 &&
+    lng >= -180 &&
+    lng <= 180;
+
+  // Handle plain "lat, lng" coordinate input
+  const plainCoordsMatch = trimmed.match(/^(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)$/);
+  if (plainCoordsMatch) {
+    const lat = Number.parseFloat(plainCoordsMatch[1]);
+    const lng = Number.parseFloat(plainCoordsMatch[2]);
+    if (isValidCoords(lat, lng)) {
+      return {
+        latitude: lat,
+        longitude: lng,
+        cleanUrl: `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`,
+      };
+    }
+  }
+
+  // Prefer exact pin coordinates (!3d...!4d...) over viewport center (@lat,lng)
+  const exactPinMatch = trimmed.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/);
+  if (exactPinMatch) {
+    const lat = Number.parseFloat(exactPinMatch[1]);
+    const lng = Number.parseFloat(exactPinMatch[2]);
+    if (isValidCoords(lat, lng)) {
+      latitude = lat;
+      longitude = lng;
+    }
+  }
+
+  if (latitude === undefined || longitude === undefined) {
+    const atMatch = trimmed.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/);
+    if (atMatch) {
+      const lat = Number.parseFloat(atMatch[1]);
+      const lng = Number.parseFloat(atMatch[2]);
+      if (isValidCoords(lat, lng)) {
+        latitude = lat;
+        longitude = lng;
+      }
+    }
+  }
 
   try {
     const urlObj = new URL(trimmed);
@@ -23,8 +72,6 @@ export function parseGoogleMapsUrl(url: string): {
       if (placePart) {
         const rawPlace = placePart.split('/')[0];
         const decoded = decodeURIComponent(rawPlace.replace(/\+/g, ' '));
-        
-        // Often contains "Name, Address"
         if (decoded.includes(',')) {
           const parts = decoded.split(',');
           name = parts[0].trim();
@@ -33,33 +80,50 @@ export function parseGoogleMapsUrl(url: string): {
           name = decoded.trim();
         }
       }
-    }
-
-    // Format 2: https://www.google.com/maps/search/Bun+Cha+Huong+Lien...
-    else if (urlObj.pathname.includes('/search/')) {
+    } else if (urlObj.pathname.includes('/search/')) {
       const searchPart = urlObj.pathname.split('/search/')[1];
       if (searchPart) {
         const rawSearch = searchPart.split('/')[0];
-        name = decodeURIComponent(rawSearch.replace(/\+/g, ' ')).trim();
+        const decoded = decodeURIComponent(rawSearch.replace(/\+/g, ' ')).trim();
+        const searchCoords = decoded.match(/^(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)$/);
+        if (searchCoords && latitude === undefined) {
+          const lat = Number.parseFloat(searchCoords[1]);
+          const lng = Number.parseFloat(searchCoords[2]);
+          if (isValidCoords(lat, lng)) {
+            latitude = lat;
+            longitude = lng;
+          }
+        } else {
+          name = decoded;
+        }
       }
     }
 
-    // Format 3: Query parameters like ?q=Pho+Thin
-    else if (urlObj.searchParams.has('q')) {
-      const q = urlObj.searchParams.get('q');
-      if (q) {
-        const decoded = decodeURIComponent(q.replace(/\+/g, ' '));
+    const qParam =
+      urlObj.searchParams.get('q') ||
+      urlObj.searchParams.get('query') ||
+      urlObj.searchParams.get('ll');
+    if (qParam) {
+      const decoded = decodeURIComponent(qParam.replace(/\+/g, ' ')).trim();
+      const qCoords = decoded.match(/^(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)$/);
+      if (qCoords) {
+        const lat = Number.parseFloat(qCoords[1]);
+        const lng = Number.parseFloat(qCoords[2]);
+        if (isValidCoords(lat, lng)) {
+          latitude = lat;
+          longitude = lng;
+        }
+      } else if (!name) {
         if (decoded.includes(',')) {
           const parts = decoded.split(',');
           name = parts[0].trim();
           address = parts.slice(1).join(',').trim();
         } else {
-          name = decoded.trim();
+          name = decoded;
         }
       }
     }
   } catch {
-    // If not a valid URL yet, do regex checks on plain text
     const placeMatch = trimmed.match(/\/place\/([^/@?]+)/);
     if (placeMatch && placeMatch[1]) {
       name = decodeURIComponent(placeMatch[1].replace(/\+/g, ' '));
@@ -69,18 +133,55 @@ export function parseGoogleMapsUrl(url: string): {
   return {
     name: name || undefined,
     address: address || undefined,
+    latitude,
+    longitude,
     cleanUrl: trimmed,
   };
+}
+
+/**
+ * Build the best Google Maps URL for a single restaurant, preferring saved mapUrl or coordinates.
+ */
+export function getRestaurantMapsUrl(restaurant: {
+  name: string;
+  address?: string;
+  mapUrl?: string;
+  latitude?: number;
+  longitude?: number;
+}): string {
+  if (restaurant.mapUrl && /^https?:\/\//i.test(restaurant.mapUrl.trim())) {
+    return restaurant.mapUrl.trim();
+  }
+  if (
+    typeof restaurant.latitude === 'number' &&
+    typeof restaurant.longitude === 'number' &&
+    Number.isFinite(restaurant.latitude) &&
+    Number.isFinite(restaurant.longitude)
+  ) {
+    return `https://www.google.com/maps/search/?api=1&query=${restaurant.latitude},${restaurant.longitude}`;
+  }
+  const query = encodeURIComponent(`${restaurant.name} ${restaurant.address || ''}`.trim());
+  return `https://www.google.com/maps/search/?api=1&query=${query}`;
 }
 
 /**
  * Build a multi-stop Google Maps Directions URL starting from Stop 1 using two-wheeler mode.
  */
 export function buildGoogleMapsMultiStopUrl(
-  stops: { name: string; address?: string }[]
+  stops: { name: string; address?: string; latitude?: number; longitude?: number }[]
 ): string {
   const queries = stops
-    .map((stop) => `${stop.name} ${stop.address || ''}`.trim())
+    .map((stop) => {
+      if (
+        typeof stop.latitude === 'number' &&
+        typeof stop.longitude === 'number' &&
+        Number.isFinite(stop.latitude) &&
+        Number.isFinite(stop.longitude)
+      ) {
+        return `${stop.latitude},${stop.longitude}`;
+      }
+      return `${stop.name} ${stop.address || ''}`.trim();
+    })
     .filter(Boolean);
 
   if (queries.length === 0) {

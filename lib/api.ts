@@ -92,6 +92,28 @@ export async function classifyRestaurantApi(input: {
   return json.data.category;
 }
 
+export interface ResolvedMapResponse {
+  mapUrl: string;
+  address: string;
+  latitude?: number;
+  longitude?: number;
+  province?: string;
+  suggestedName?: string;
+}
+
+export async function resolveGoogleMapsApi(mapUrl: string): Promise<ResolvedMapResponse> {
+  const res = await fetch('/api/maps/resolve', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ mapUrl }),
+  });
+  const json = await res.json();
+  if (!res.ok || !json.success || !json.data) {
+    throw new Error(json.error || 'Không thể lấy địa chỉ từ link Google Maps');
+  }
+  return json.data;
+}
+
 export async function suggestRouteApi(payload: RouteSuggestRequest): Promise<SuggestedRoute> {
   const res = await fetch('/api/route-suggest', {
     method: 'POST',

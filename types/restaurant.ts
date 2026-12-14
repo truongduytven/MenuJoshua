@@ -4,6 +4,9 @@ export type Restaurant = {
   address: string;
   province?: string;
   category?: string;
+  mapUrl?: string;
+  latitude?: number;
+  longitude?: number;
   imageUrl: string;
   eaten: boolean;
   eatenAt?: string;

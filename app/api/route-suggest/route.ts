@@ -36,7 +36,7 @@ export async function POST(req: NextRequest) {
     };
 
     const rows = await sql`
-      SELECT id, name, address, province, category, image_url, note, is_favorite, eaten, eaten_at, created_at
+      SELECT id, name, address, province, category, map_url, latitude, longitude, image_url, note, is_favorite, eaten, eaten_at, created_at
       FROM restaurants
       ORDER BY created_at DESC;
     `;

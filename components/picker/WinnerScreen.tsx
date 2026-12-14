@@ -16,6 +16,7 @@ import { triggerCelebration } from '@/lib/confetti';
 import { soundManager } from '@/lib/audio';
 import { getProvinceLabel } from '@/lib/provinces';
 import { getCategoryMeta } from '@/lib/categories';
+import { getRestaurantMapsUrl } from '@/lib/gmaps-parser';
 
 interface WinnerScreenProps {
   restaurant: Restaurant;
@@ -42,10 +43,7 @@ export function WinnerScreen({
 
   if (!isOpen || !restaurant) return null;
 
-  const getDirectionsUrl = () => {
-    const query = encodeURIComponent(`${restaurant.name} ${restaurant.address}`.trim());
-    return `https://www.google.com/maps/search/?api=1&query=${query}`;
-  };
+  const getDirectionsUrl = () => getRestaurantMapsUrl(restaurant);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md animate-pop-in overflow-y-auto">

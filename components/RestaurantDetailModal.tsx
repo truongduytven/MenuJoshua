@@ -20,6 +20,7 @@ import {
 import { soundManager } from '@/lib/audio';
 import { getProvinceLabel } from '@/lib/provinces';
 import { getCategoryMeta } from '@/lib/categories';
+import { getRestaurantMapsUrl } from '@/lib/gmaps-parser';
 
 interface RestaurantDetailModalProps {
   restaurant: Restaurant | null;
@@ -54,10 +55,7 @@ export function RestaurantDetailModal({
     }
   };
 
-  const getGoogleMapsDirectionsUrl = () => {
-    const query = encodeURIComponent(`${restaurant.name} ${restaurant.address}`.trim());
-    return `https://www.google.com/maps/search/?api=1&query=${query}`;
-  };
+  const getGoogleMapsDirectionsUrl = () => getRestaurantMapsUrl(restaurant);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-pop-in">
@@ -170,6 +168,12 @@ export function RestaurantDetailModal({
                     </span>
                   );
                 })()}
+                {restaurant.latitude !== undefined && restaurant.longitude !== undefined && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25">
+                    <Navigation className="w-3 h-3" />
+                    Có tọa độ Maps
+                  </span>
+                )}
               </div>
               <a
                 href={getGoogleMapsDirectionsUrl()}
