@@ -1,0 +1,429 @@
+name: Vercel Production Deploy Notification
+
+run-name: >-
+  ${{ github.event_name == 'workflow_dispatch'
+    && format('Manual Test Email (send_email={0})', inputs.send_email)
+    || format('Vercel {0} [{1}] ({2})', github.event.action, github.event.client_payload.environment, github.event.client_payload.id) }}
+
+on:
+  repository_dispatch:
+    types:
+      - vercel.deployment.success
+      - vercel.deployment.promoted
+  workflow_dispatch:
+    inputs:
+      send_email:
+        description: 'Gửi email test thật (false = chỉ dry-run xem trước HTML)'
+        required: true
+        type: boolean
+        default: false
+      environment:
+        description: 'Môi trường giả lập khi test thủ công'
+        required: true
+        type: choice
+        default: production
+        options:
+          - production
+          - preview
+      simulated_state:
+        description: 'Trạng thái giả lập (success = deploy xong, promoted = đã promote domain)'
+        required: true
+        type: choice
+        default: success
+        options:
+          - success
+          - promoted
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: vercel-deploy-notify-${{ github.event.client_payload.id || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  notify:
+    name: Prepare & Send Deployment Email
+    runs-on: ubuntu-latest
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (
+        github.event_name == 'repository_dispatch' &&
+        github.event.client_payload.environment == 'production' &&
+        (
+          github.event.action == 'vercel.deployment.promoted' ||
+          (github.event.action == 'vercel.deployment.success' && github.event.client_payload.state.type == 'success')
+        ) &&
+        (!vars.VERCEL_PROJECT_ID || vars.VERCEL_PROJECT_ID == github.event.client_payload.project.id) &&
+        (vars.NOTIFY_ON_PROMOTED_ONLY != 'true' || github.event.action == 'vercel.deployment.promoted')
+      )
+
+    steps:
+      - name: Prepare deployment metadata and render HTML email
+        id: prepare
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          VAR_PROJECT_NAME: ${{ vars.PROJECT_NAME }}
+          VAR_PRODUCTION_URL: ${{ vars.PRODUCTION_URL }}
+          HAS_SMTP_USERNAME: ${{ secrets.SMTP_USERNAME != '' }}
+          HAS_SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD != '' }}
+          HAS_MAIL_TO: ${{ secrets.MAIL_TO != '' }}
+          INPUT_SEND_EMAIL: ${{ inputs.send_email }}
+          INPUT_ENVIRONMENT: ${{ inputs.environment }}
+          INPUT_SIMULATED_STATE: ${{ inputs.simulated_state }}
+        with:
+          script: |
+            const fs = require('node:fs');
+            const path = require('node:path');
+
+            function escapeHtml(value) {
+              return String(value)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+            }
+
+            function sanitizeHttpUrl(rawUrl) {
+              if (!rawUrl || typeof rawUrl !== 'string') return '';
+              const trimmed = rawUrl.trim();
+              if (!trimmed) return '';
+              const normalized = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+              try {
+                const parsed = new URL(normalized);
+                if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+                  return parsed.toString();
+                }
+              } catch {
+                return '';
+              }
+              return '';
+            }
+
+            function formatVietnamTime(date) {
+              return new Intl.DateTimeFormat('vi-VN', {
+                timeZone: 'Asia/Ho_Chi_Minh',
+                year: 'numeric',
+                month: '2-digit',
+                day: '2-digit',
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit',
+                hour12: false,
+              }).format(date) + ' (GMT+7)';
+            }
+
+            const isManualTest = context.eventName === 'workflow_dispatch';
+            const shouldSendEmail = !isManualTest || process.env.INPUT_SEND_EMAIL === 'true';
+            const repoFullName = `${context.repo.owner}/${context.repo.repo}`;
+
+            let payload;
+            let eventAction;
+
+            if (isManualTest) {
+              const simEnv = process.env.INPUT_ENVIRONMENT || 'production';
+              const simState = process.env.INPUT_SIMULATED_STATE || 'success';
+              eventAction = simState === 'promoted' ? 'vercel.deployment.promoted' : 'vercel.deployment.success';
+              payload = {
+                project: {
+                  id: 'prj_test_manual_sample',
+                  name: context.repo.repo,
+                },
+                environment: simEnv,
+                git: {
+                  ref: 'main',
+                  sha: '1234567890abcdef1234567890abcdef12345678',
+                  shortSha: '1234567',
+                },
+                id: 'dpl_test_manual_sample_001',
+                url: 'https://menu-food-preview-sample.vercel.app',
+                alias: simEnv === 'production' && simState === 'promoted'
+                  ? ['menu-food.joshuatools.dev']
+                  : [],
+                state: {
+                  type: simState,
+                },
+              };
+            } else {
+              eventAction = context.payload.action || 'vercel.deployment.success';
+              payload = context.payload.client_payload || {};
+            }
+
+            const deploymentId = payload.id ? String(payload.id) : '';
+
+            // Avoid sending duplicate emails for the same real Vercel deployment ID
+            if (!isManualTest && deploymentId) {
+              try {
+                const { data: runsData } = await github.rest.actions.listWorkflowRuns({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  workflow_id: 'vercel-deploy-notification.yml',
+                  status: 'completed',
+                  per_page: 25,
+                });
+                const alreadySent = (runsData.workflow_runs || []).some(
+                  (run) =>
+                    run.id !== context.runId &&
+                    run.conclusion === 'success' &&
+                    typeof run.name === 'string' &&
+                    run.name.includes(`(${deploymentId})`)
+                );
+                if (alreadySent) {
+                  core.info(`Email notification already sent for deployment ${deploymentId}. Skipping duplicate.`);
+                  core.setOutput('should_send', 'false');
+                  await core.summary
+                    .addHeading('Bỏ qua thông báo trùng lặp', 3)
+                    .addRaw(`Deployment <code>${escapeHtml(deploymentId)}</code> đã được gửi thông báo thành công trước đó.`)
+                    .write();
+                  return;
+                }
+              } catch (err) {
+                core.warning(`Could not check duplicate workflow runs: ${err.message}`);
+              }
+            }
+
+            // Validate required secrets before sending
+            const missingSecrets = [];
+            if (process.env.HAS_SMTP_USERNAME !== 'true') missingSecrets.push('SMTP_USERNAME');
+            if (process.env.HAS_SMTP_PASSWORD !== 'true') missingSecrets.push('SMTP_PASSWORD');
+            if (process.env.HAS_MAIL_TO !== 'true') missingSecrets.push('MAIL_TO');
+
+            if (shouldSendEmail && missingSecrets.length > 0) {
+              core.setFailed(
+                `Thiếu GitHub Actions Secrets bắt buộc: ${missingSecrets.join(', ')}. Vui lòng cấu hình trong Settings -> Secrets and variables -> Actions.`
+              );
+              return;
+            }
+
+            const projectName =
+              (process.env.VAR_PROJECT_NAME || '').trim() ||
+              payload.project?.name ||
+              context.repo.repo ||
+              'N/A';
+
+            const environment = payload.environment || 'N/A';
+            const branch = payload.git?.ref || 'N/A';
+            const commitShaFull = !isManualTest
+              ? (payload.git?.sha ? String(payload.git.sha).trim() : '')
+              : String(payload.git?.sha || '');
+            const commitShaShort = commitShaFull
+              ? commitShaFull.slice(0, 7)
+              : (payload.git?.shortSha ? String(payload.git.shortSha).slice(0, 7) : 'N/A');
+
+            let commitMessage = 'N/A';
+            let commitAuthor = 'N/A';
+            let commitUrl = '';
+
+            if (isManualTest) {
+              commitMessage = '[TEST] Mẫu thông báo sau khi Vercel deploy thành công lên Production';
+              commitAuthor = context.actor || 'Manual Tester';
+              commitUrl = `https://github.com/${repoFullName}`;
+            } else if (commitShaFull) {
+              commitUrl = `https://github.com/${repoFullName}/commit/${encodeURIComponent(commitShaFull)}`;
+              try {
+                const { data: commitData } = await github.rest.repos.getCommit({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  ref: commitShaFull,
+                });
+                const rawMessage = commitData?.commit?.message || '';
+                commitMessage = rawMessage ? rawMessage.split('\n')[0].trim() : 'N/A';
+                commitAuthor =
+                  commitData?.commit?.author?.name ||
+                  commitData?.author?.login ||
+                  'N/A';
+                if (commitData?.html_url) {
+                  commitUrl = commitData.html_url;
+                }
+              } catch (err) {
+                core.warning(`Could not fetch commit ${commitShaFull} via GitHub API: ${err.message}`);
+              }
+            }
+
+            const rawDeploymentUrl = payload.url ? String(payload.url) : '';
+            const deploymentUrl = sanitizeHttpUrl(rawDeploymentUrl);
+            const rawVarProdUrl = (process.env.VAR_PRODUCTION_URL || '').trim();
+            const firstAlias = Array.isArray(payload.alias) && payload.alias.length > 0
+              ? String(payload.alias[0])
+              : '';
+            const productionUrl = sanitizeHttpUrl(rawVarProdUrl || firstAlias);
+
+            const hasAliases = Array.isArray(payload.alias) && payload.alias.length > 0;
+            const stateType = payload.state?.type || (eventAction === 'vercel.deployment.promoted' ? 'promoted' : 'success');
+            const isPromoted =
+              eventAction === 'vercel.deployment.promoted' ||
+              stateType === 'promoted' ||
+              hasAliases;
+
+            const statusLabel = isPromoted
+              ? 'Thành công — Đã promote lên Production'
+              : 'Build thành công — Chờ promote domain (Manual Promotion)';
+
+            const deployedAt = formatVietnamTime(new Date());
+            const baseSubject = `✅ [Production] ${projectName} - Deploy thành công`;
+            const subject = isManualTest ? `[TEST] ${baseSubject}` : baseSubject;
+
+            const primarySiteUrl = productionUrl || deploymentUrl;
+            const vercelInspectUrl = deploymentUrl;
+
+            const rows = [
+              ['Project Name', projectName],
+              ['Environment', environment],
+              ['Repository', repoFullName],
+              ['Branch', branch],
+              ['Commit SHA', commitShaShort],
+              ['Commit Message', commitMessage],
+              ['Commit Author', commitAuthor],
+              ['Deployment ID', deploymentId || 'N/A'],
+              [
+                'Deployment URL',
+                deploymentUrl
+                  ? `<a href="${escapeHtml(deploymentUrl)}" style="color:#15803d;text-decoration:underline;word-break:break-all;">${escapeHtml(deploymentUrl)}</a>`
+                  : 'N/A',
+              ],
+              [
+                'Production URL',
+                productionUrl
+                  ? `<a href="${escapeHtml(productionUrl)}" style="color:#15803d;text-decoration:underline;word-break:break-all;">${escapeHtml(productionUrl)}</a>`
+                  : 'N/A',
+              ],
+              ['Thời gian deploy', deployedAt],
+              [
+                'Trạng thái deployment',
+                `<span style="display:inline-block;padding:4px 10px;border-radius:999px;background-color:${isPromoted ? '#dcfce7' : '#fef3c7'};color:${isPromoted ? '#166534' : '#92400e'};font-weight:700;font-size:12px;">${escapeHtml(statusLabel)}</span>`,
+              ],
+            ];
+
+            const tableRowsHtml = rows
+              .map(([label, valHtml], idx) => {
+                const rawCell =
+                  label === 'Deployment URL' ||
+                  label === 'Production URL' ||
+                  label === 'Trạng thái deployment'
+                    ? valHtml
+                    : escapeHtml(valHtml);
+                const bg = idx % 2 === 0 ? '#ffffff' : '#f9fafb';
+                return `
+                  <tr style="background-color:${bg};">
+                    <td style="padding:11px 14px;border-bottom:1px solid #e5e7eb;color:#4b5563;font-size:13px;font-weight:600;width:36%;vertical-align:top;">${escapeHtml(label)}</td>
+                    <td style="padding:11px 14px;border-bottom:1px solid #e5e7eb;color:#111827;font-size:13px;word-break:break-word;vertical-align:top;">${rawCell}</td>
+                  </tr>`;
+              })
+              .join('');
+
+            const buttons = [];
+            if (primarySiteUrl) {
+              buttons.push(
+                `<a href="${escapeHtml(primarySiteUrl)}" style="display:inline-block;margin:4px 6px 4px 0;padding:11px 18px;background-color:#16a34a;color:#ffffff;text-decoration:none;border-radius:8px;font-size:13px;font-weight:700;">Truy cập Production</a>`
+              );
+            }
+            if (commitUrl) {
+              buttons.push(
+                `<a href="${escapeHtml(commitUrl)}" style="display:inline-block;margin:4px 6px 4px 0;padding:11px 18px;background-color:#111827;color:#ffffff;text-decoration:none;border-radius:8px;font-size:13px;font-weight:700;">Xem Commit trên GitHub</a>`
+              );
+            }
+            if (vercelInspectUrl) {
+              buttons.push(
+                `<a href="${escapeHtml(vercelInspectUrl)}" style="display:inline-block;margin:4px 0;padding:11px 18px;background-color:#2563eb;color:#ffffff;text-decoration:none;border-radius:8px;font-size:13px;font-weight:700;">Xem Deployment URL</a>`
+              );
+            }
+
+            const testBannerHtml = isManualTest
+              ? `<div style="margin:0 0 16px 0;padding:10px 14px;background-color:#fef3c7;border:1px solid #f59e0b;border-radius:8px;color:#92400e;font-size:12px;font-weight:700;">CHẾ ĐỘ KIỂM THỬ THỦ CÔNG ([TEST]) — Dữ liệu mẫu từ GitHub workflow_dispatch</div>`
+              : '';
+
+            const html = [
+              '<!DOCTYPE html>',
+              '<html lang="vi">',
+              '<head>',
+              '  <meta charset="UTF-8" />',
+              '  <meta name="viewport" content="width=device-width, initial-scale=1.0" />',
+              `  <title>${escapeHtml(subject)}</title>`,
+              '</head>',
+              '<body style="margin:0;padding:0;background-color:#f3f4f6;font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,Helvetica,Arial,sans-serif;color:#111827;">',
+              '  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#f3f4f6;padding:24px 12px;">',
+              '    <tr>',
+              '      <td align="center">',
+              '        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:620px;background-color:#ffffff;border-radius:14px;overflow:hidden;border:1px solid #e5e7eb;box-shadow:0 4px 16px rgba(0,0,0,0.06);">',
+              '          <tr>',
+              '            <td style="background-color:#16a34a;padding:24px 24px 20px 24px;color:#ffffff;">',
+              '              <div style="font-size:12px;font-weight:700;letter-spacing:0.6px;text-transform:uppercase;opacity:0.9;margin-bottom:6px;">',
+              `                ${isManualTest ? 'VERCEL DEPLOY TEST NOTIFICATION' : 'VERCEL PRODUCTION DEPLOYMENT'}`,
+              '              </div>',
+              '              <h1 style="margin:0;font-size:20px;line-height:1.35;font-weight:800;color:#ffffff;">',
+              `                ${escapeHtml(projectName)} đã deploy thành công`,
+              '              </h1>',
+              '              <p style="margin:6px 0 0 0;font-size:13px;line-height:1.45;color:#dcfce7;">',
+              `                ${escapeHtml(statusLabel)} • ${escapeHtml(deployedAt)}`,
+              '              </p>',
+              '            </td>',
+              '          </tr>',
+              '          <tr>',
+              '            <td style="padding:22px 24px 24px 24px;">',
+              `              ${testBannerHtml}`,
+              '              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="border:1px solid #e5e7eb;border-radius:10px;overflow:hidden;border-collapse:collapse;">',
+              `                ${tableRowsHtml}`,
+              '              </table>',
+              buttons.length > 0
+                ? `              <div style="margin-top:20px;padding-top:16px;border-top:1px solid #e5e7eb;">${buttons.join('')}</div>`
+                : '',
+              '            </td>',
+              '          </tr>',
+              '          <tr>',
+              '            <td style="padding:14px 24px;background-color:#f9fafb;border-top:1px solid #e5e7eb;font-size:12px;color:#6b7280;text-align:center;">',
+              `              Thông báo tự động từ GitHub Actions &amp; Vercel (${escapeHtml(eventAction)})`,
+              '            </td>',
+              '          </tr>',
+              '        </table>',
+              '      </td>',
+              '    </tr>',
+              '  </table>',
+              '</body>',
+              '</html>',
+            ].join('\n');
+
+            const runnerTemp = process.env.RUNNER_TEMP || '/tmp';
+            const htmlPath = path.join(runnerTemp, 'vercel-deploy-email.html');
+            fs.writeFileSync(htmlPath, html, 'utf8');
+
+            core.setOutput('subject', subject);
+            core.setOutput('should_send', shouldSendEmail ? 'true' : 'false');
+
+            await core.summary
+              .addHeading(shouldSendEmail ? 'Chuẩn bị gửi email thông báo' : 'Dry-Run Preview (Không gửi email)', 3)
+              .addTable([
+                [{ data: 'Mục', header: true }, { data: 'Giá trị', header: true }],
+                ['Subject', escapeHtml(subject)],
+                ['Should Send', shouldSendEmail ? 'true' : 'false (dry-run)'],
+                ['Secrets Ready', missingSecrets.length === 0 ? 'Đầy đủ' : `Thiếu: ${missingSecrets.join(', ')}`],
+                ['Project', escapeHtml(projectName)],
+                ['Environment', escapeHtml(environment)],
+                ['Commit SHA', escapeHtml(commitShaShort)],
+              ])
+              .write();
+
+      - name: Send email notification via Gmail SMTP
+        id: send_mail
+        if: steps.prepare.outputs.should_send == 'true'
+        uses: dawidd6/action-send-mail@27bf7a883db6de205849f760badd38a1a3ce0dd0 # v24
+        with:
+          server_address: smtp.gmail.com
+          server_port: 465
+          secure: true
+          username: ${{ secrets.SMTP_USERNAME }}
+          password: ${{ secrets.SMTP_PASSWORD }}
+          subject: ${{ steps.prepare.outputs.subject }}
+          to: ${{ secrets.MAIL_TO }}
+          from: Vercel Deploy Notifier <${{ secrets.SMTP_USERNAME }}>
+          html_body: file://${{ runner.temp }}/vercel-deploy-email.html
+
+      - name: Report email delivery failure clearly
+        if: failure() && steps.prepare.outputs.should_send == 'true'
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            core.error(
+              'Gửi email thông báo qua Gmail SMTP thất bại. Hãy kiểm tra lại SMTP_USERNAME (email Gmail), SMTP_PASSWORD (Google App Password 16 ký tự, không phải mật khẩu đăng nhập), và MAIL_TO (danh sách email hợp lệ, phân cách bằng dấu phẩy).'
+            );
