@@ -27,6 +27,7 @@ import {
 } from '@/lib/api';
 import { ConfirmPrivateKeyModal } from '@/components/ConfirmPrivateKeyModal';
 import { RoutePlannerModal } from '@/components/RoutePlannerModal';
+import { NearbyRadarModal } from '@/components/NearbyRadarModal';
 import { ToastProvider, useToast } from '@/components/ToastContext';
 import { Navbar } from '@/components/Navbar';
 import { HeroBanner } from '@/components/HeroBanner';
@@ -36,6 +37,7 @@ import { RestaurantDetailModal } from '@/components/RestaurantDetailModal';
 import { AddEditRestaurantModal } from '@/components/AddEditRestaurantModal';
 import { ThemeCustomizerModal } from '@/components/ThemeCustomizerModal';
 import { RestaurantPickerModal } from '@/components/picker/RestaurantPickerModal';
+import { TournamentModal } from '@/components/picker/TournamentModal';
 import { WinnerScreen } from '@/components/picker/WinnerScreen';
 import { QuizletCardDeck } from '@/components/QuizletCardDeck';
 import { DataManagerModal } from '@/components/DataManagerModal';
@@ -74,6 +76,9 @@ function MainApp() {
   const [isThemeModalOpen, setIsThemeModalOpen] = useState(false);
   const [isDataManagerOpen, setIsDataManagerOpen] = useState(false);
   const [isRoutePlannerOpen, setIsRoutePlannerOpen] = useState(false);
+  const [isTournamentOpen, setIsTournamentOpen] = useState(false);
+  const [isRadarOpen, setIsRadarOpen] = useState(false);
+  const [winnerSource, setWinnerSource] = useState<'picker' | 'tournament'>('picker');
   const [pendingDeleteRestaurant, setPendingDeleteRestaurant] = useState<Restaurant | null>(null);
 
   // Initialize data from local storage & DB on mount
@@ -433,12 +438,22 @@ function MainApp() {
   // When a winner is selected from picker
   const handleSelectWinner = (winner: Restaurant) => {
     setIsPickerOpen(false);
+    setWinnerSource('picker');
     setWinningRestaurant(winner);
+    setIsWinnerOpen(true);
+  };
+
+  // When a champion is selected from 1v1 tournament
+  const handleSelectTournamentChampion = (champion: Restaurant) => {
+    setIsTournamentOpen(false);
+    setWinnerSource('tournament');
+    setWinningRestaurant(champion);
     setIsWinnerOpen(true);
   };
 
   // Direct pick from card/modal
   const handleSelectDirectly = (res: Restaurant) => {
+    setWinnerSource('picker');
     setWinningRestaurant(res);
     setIsWinnerOpen(true);
   };
@@ -479,7 +494,9 @@ function MainApp() {
         {/* Central Playful Hero CTA Banner */}
         <HeroBanner
           onOpenPicker={() => handleOpenPicker(false)}
+          onOpenTournament={() => setIsTournamentOpen(true)}
           onOpenRoutePlanner={() => setIsRoutePlannerOpen(true)}
+          onOpenNearbyRadar={() => setIsRadarOpen(true)}
           onOpenAddModal={() => {
             setEditingRestaurant(null);
             setIsAddEditOpen(true);
@@ -665,15 +682,29 @@ function MainApp() {
       <WinnerScreen
         restaurant={winningRestaurant!}
         isOpen={isWinnerOpen && winningRestaurant !== null}
+        playAgainLabel={winnerSource === 'tournament' ? 'Đấu lại giải mới' : 'Quay chọn lại'}
         onClose={() => {
           setIsWinnerOpen(false);
           setWinningRestaurant(null);
         }}
         onSpinAgain={() => {
           setIsWinnerOpen(false);
-          handleOpenPicker(false);
+          if (winnerSource === 'tournament') {
+            setIsTournamentOpen(true);
+          } else {
+            handleOpenPicker(false);
+          }
         }}
         onToggleEaten={handleToggleEaten}
+      />
+
+      {/* 4b. 1v1 Knockout Tournament Modal */}
+      <TournamentModal
+        isOpen={isTournamentOpen}
+        restaurants={restaurants}
+        defaultProvince={selectedProvince}
+        onClose={() => setIsTournamentOpen(false)}
+        onSelectChampion={handleSelectTournamentChampion}
       />
 
       {/* 5. Theme & Settings Modal */}
@@ -738,6 +769,18 @@ function MainApp() {
           setIsDetailOpen(true);
         }}
         onToggleEaten={handleToggleEaten}
+      />
+
+      {/* 9. Nearby Radar Modal */}
+      <NearbyRadarModal
+        isOpen={isRadarOpen}
+        restaurants={restaurants}
+        onClose={() => setIsRadarOpen(false)}
+        onViewRestaurant={(res) => {
+          setViewingRestaurant(res);
+          setIsDetailOpen(true);
+        }}
+        onPickRandomWinner={handleSelectDirectly}
       />
     </div>
   );

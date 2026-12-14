@@ -2,19 +2,23 @@
 
 import React from 'react';
 import Image from 'next/image';
-import { Sparkles, Dices, Route } from 'lucide-react';
+import { Sparkles, Dices, Route, Swords, Radar } from 'lucide-react';
 import { soundManager } from '@/lib/audio';
 
 interface HeroBannerProps {
   onOpenPicker: () => void;
+  onOpenTournament: () => void;
   onOpenRoutePlanner: () => void;
+  onOpenNearbyRadar: () => void;
   onOpenAddModal: () => void;
   restaurantCount: number;
 }
 
 export function HeroBanner({
   onOpenPicker,
+  onOpenTournament,
   onOpenRoutePlanner,
+  onOpenNearbyRadar,
   onOpenAddModal,
   restaurantCount,
 }: HeroBannerProps) {
@@ -58,32 +62,58 @@ export function HeroBanner({
           Không còn đau đầu nghĩ món hay tranh luận với hội bạn. Bấm nút để ứng dụng chọn ngay cho bạn quán ăn hoàn hảo hôm nay!
         </p>
 
-        {/* Primary CTA Buttons */}
-        <div className="flex flex-wrap items-center gap-3">
-          <button
-            onClick={() => {
-              soundManager.playClick();
-              onOpenPicker();
-            }}
-            disabled={restaurantCount === 0}
-            className="group relative px-6 sm:px-8 py-3.5 sm:py-4 rounded-2xl bg-white text-[var(--color-primary)] hover:bg-white/90 font-black text-sm sm:text-base shadow-lg hover:shadow-2xl hover:shadow-white/30 transform hover:-translate-y-0.5 active:translate-y-0 active:scale-95 transition-all flex items-center gap-2.5 disabled:opacity-50 disabled:cursor-not-allowed disabled:transform-none whitespace-nowrap"
-          >
-            <Dices className="w-5 h-5 sm:w-6 sm:h-6 text-[var(--color-primary)] group-hover:rotate-180 transition-transform duration-500" />
-            <span>Quay ngẫu nhiên chọn quán!</span>
-            <span className="w-2.5 h-2.5 rounded-full bg-[var(--color-primary)] animate-ping" />
-          </button>
-
-          <button
-            onClick={() => {
-              soundManager.playClick();
-              onOpenRoutePlanner();
-            }}
-            disabled={restaurantCount === 0}
-            className="px-5 py-3.5 sm:py-4 rounded-2xl bg-black/20 hover:bg-black/30 backdrop-blur-md text-white border border-white/30 font-extrabold text-sm sm:text-base shadow-md transition-all flex items-center gap-2 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
-          >
-            <Route className="w-5 h-5" />
-            <span>Đề xuất lộ trình</span>
-          </button>
+        {/* Primary CTA Buttons - Unified 2x2 Grid */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {[
+            {
+              key: 'picker',
+              label: 'Quay ngẫu nhiên chọn quán!',
+              Icon: Dices,
+              iconHover: 'group-hover:rotate-180 group-hover:scale-110 duration-500',
+              disabled: restaurantCount === 0,
+              onClick: onOpenPicker,
+            },
+            {
+              key: 'tournament',
+              label: 'Đấu loại 1v1',
+              Icon: Swords,
+              iconHover: 'group-hover:rotate-12 group-hover:scale-110 duration-300',
+              disabled: restaurantCount < 2,
+              onClick: onOpenTournament,
+            },
+            {
+              key: 'route',
+              label: 'Đề xuất lộ trình',
+              Icon: Route,
+              iconHover: 'group-hover:translate-x-1 group-hover:-rotate-6 group-hover:scale-110 duration-300',
+              disabled: restaurantCount === 0,
+              onClick: onOpenRoutePlanner,
+            },
+            {
+              key: 'radar',
+              label: 'Radar quanh đây',
+              Icon: Radar,
+              iconHover: 'group-hover:rotate-90 group-hover:scale-110 duration-500',
+              disabled: restaurantCount === 0,
+              onClick: onOpenNearbyRadar,
+            },
+          ].map(({ key, label, Icon, iconHover, disabled, onClick }) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => {
+                soundManager.playClick();
+                onClick();
+              }}
+              disabled={disabled}
+              className="group w-full px-4 py-3.5 sm:py-4 rounded-2xl bg-white text-[var(--color-primary)] hover:bg-white/95 border border-white/80 font-black text-sm shadow-lg hover:shadow-2xl hover:shadow-white/30 transform hover:-translate-y-0.5 active:translate-y-0 active:scale-95 transition-all duration-200 flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed disabled:transform-none whitespace-nowrap cursor-pointer"
+            >
+              <Icon
+                className={`w-5 h-5 shrink-0 text-[var(--color-primary)] transition-transform ${iconHover}`}
+              />
+              <span>{label}</span>
+            </button>
+          ))}
         </div>
 
         {restaurantCount === 0 && (

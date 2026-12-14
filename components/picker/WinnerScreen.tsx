@@ -21,6 +21,7 @@ import { getRestaurantMapsUrl } from '@/lib/gmaps-parser';
 interface WinnerScreenProps {
   restaurant: Restaurant;
   isOpen: boolean;
+  playAgainLabel?: string;
   onClose: () => void;
   onSpinAgain: () => void;
   onToggleEaten: (id: string) => void;
@@ -29,6 +30,7 @@ interface WinnerScreenProps {
 export function WinnerScreen({
   restaurant,
   isOpen,
+  playAgainLabel = 'Quay chọn lại',
   onClose,
   onSpinAgain,
   onToggleEaten,
@@ -157,7 +159,7 @@ export function WinnerScreen({
               className="py-2.5 px-3 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] hover:bg-[var(--color-border-subtle)] text-xs font-bold text-[var(--color-text-primary)] transition-all flex items-center justify-center gap-1.5 shadow-xs"
             >
               <RotateCcw className="w-4 h-4 text-orange-500" />
-              <span>Quay chọn lại</span>
+              <span>{playAgainLabel}</span>
             </button>
 
             <button
