@@ -279,23 +279,39 @@ export async function resolveGoogleMapsInput(rawInput: string): Promise<Resolved
     (parsed.latitude === undefined || parsed.longitude === undefined)
   ) {
     try {
-      const res = await fetch(trimmed, {
-        method: 'GET',
-        redirect: 'follow',
-        headers: {
-          'User-Agent':
-            'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
-          'Accept-Language': 'vi,en;q=0.9',
-        },
-      });
-      if (res.url) {
-        resolvedUrl = res.url;
-        parsed = parseGoogleMapsUrl(res.url);
+      let currentUrl = trimmed;
+      let finalHtml = '';
+
+      // Follow up to 5 redirect hops without a browser User-Agent so maps.app.goo.gl returns 302 location directly
+      for (let hop = 0; hop < 5; hop += 1) {
+        const res = await fetch(currentUrl, {
+          method: 'GET',
+          redirect: 'manual',
+          headers: { 'Accept-Language': 'vi,en;q=0.9' },
+        });
+        const location = res.headers.get('location');
+        if (res.status >= 300 && res.status < 400 && location) {
+          currentUrl = new URL(location, currentUrl).toString();
+          resolvedUrl = currentUrl;
+          parsed = parseGoogleMapsUrl(currentUrl);
+          if (parsed.latitude !== undefined && parsed.longitude !== undefined) {
+            break;
+          }
+          continue;
+        }
+        if (res.url && res.url !== currentUrl) {
+          resolvedUrl = res.url;
+          parsed = parseGoogleMapsUrl(res.url);
+        }
+        if (parsed.latitude === undefined || parsed.longitude === undefined) {
+          finalHtml = await res.text().catch(() => '');
+        }
+        break;
       }
 
       // If coordinates still aren't in URL, inspect HTML meta/pin patterns
       if (parsed.latitude === undefined || parsed.longitude === undefined) {
-        const html = await res.text().catch(() => '');
+        const html = finalHtml;
         const pinInHtml =
           html.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/) ||
           html.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/) ||
