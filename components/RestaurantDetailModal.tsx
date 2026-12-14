@@ -15,8 +15,11 @@ import {
   Utensils,
   Navigation,
   Heart,
+  Tag,
 } from 'lucide-react';
 import { soundManager } from '@/lib/audio';
+import { getProvinceLabel } from '@/lib/provinces';
+import { getCategoryMeta } from '@/lib/categories';
 
 interface RestaurantDetailModalProps {
   restaurant: Restaurant | null;
@@ -151,6 +154,23 @@ export function RestaurantDetailModal({
               <p className="text-[var(--color-text-secondary)] mt-0.5">
                 {restaurant.address || 'Chưa cập nhật địa chỉ'}
               </p>
+              <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-[var(--color-primary-light)] text-[var(--color-primary)] border border-[var(--color-primary)]/15">
+                  <MapPin className="w-3 h-3" />
+                  {getProvinceLabel(restaurant.province)}
+                </span>
+                {(() => {
+                  const categoryMeta = getCategoryMeta(restaurant.category);
+                  return (
+                    <span
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold border ${categoryMeta.badgeClass}`}
+                    >
+                      <Tag className="w-3 h-3" />
+                      {categoryMeta.label}
+                    </span>
+                  );
+                })()}
+              </div>
               <a
                 href={getGoogleMapsDirectionsUrl()}
                 target="_blank"

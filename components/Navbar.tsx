@@ -2,7 +2,7 @@
 
 import React from 'react';
 import Image from 'next/image';
-import { Plus, Volume2, VolumeX, Palette, Flame, Database } from 'lucide-react';
+import { Plus, Volume2, VolumeX, Palette, Flame, Database, Route } from 'lucide-react';
 import { soundManager } from '@/lib/audio';
 
 interface NavbarProps {
@@ -12,6 +12,7 @@ interface NavbarProps {
   soundEnabled: boolean;
   onToggleSound: () => void;
   onOpenAddModal: () => void;
+  onOpenRoutePlanner: () => void;
   onOpenThemeModal: () => void;
   onOpenDataManagerModal: () => void;
 }
@@ -23,6 +24,7 @@ export function Navbar({
   soundEnabled,
   onToggleSound,
   onOpenAddModal,
+  onOpenRoutePlanner,
   onOpenThemeModal,
   onOpenDataManagerModal,
 }: NavbarProps) {
@@ -82,6 +84,19 @@ export function Navbar({
 
         {/* Actions Group */}
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {/* AI Route Planner Button */}
+          <button
+            onClick={() => {
+              soundManager.playClick();
+              onOpenRoutePlanner();
+            }}
+            title="AI Đề xuất lộ trình đi ăn & vui chơi"
+            className="w-9 h-9 sm:w-auto sm:px-3 sm:h-10 rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text-secondary)] hover:text-[var(--color-primary)] hover:border-[var(--color-primary-light)] transition-all flex items-center justify-center gap-1.5 shadow-xs text-xs font-bold active:scale-95"
+          >
+            <Route className="w-4 h-4 text-[var(--color-primary)] shrink-0" />
+            <span className="hidden md:inline">Lộ trình</span>
+          </button>
+
           {/* Data Manager / JSON Modal Button */}
           <button
             onClick={() => {

@@ -1,4 +1,4 @@
-import { Restaurant } from '@/types/restaurant';
+import { Restaurant, RouteSuggestRequest, SuggestedRoute } from '@/types/restaurant';
 
 export async function fetchRestaurantsApi(): Promise<Restaurant[]> {
   const res = await fetch('/api/restaurants', { cache: 'no-store' });
@@ -75,6 +75,36 @@ export async function uploadImageApi(image: File | Blob | string, publicId?: str
   return uploadJson.secure_url as string;
 }
 
+export async function classifyRestaurantApi(input: {
+  name: string;
+  address?: string;
+  note?: string;
+}): Promise<string> {
+  const res = await fetch('/api/classify', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  const json = await res.json();
+  if (!res.ok || !json.success || !json.data?.category) {
+    throw new Error(json.error || 'Không thể phân loại quán ăn bằng AI');
+  }
+  return json.data.category;
+}
+
+export async function suggestRouteApi(payload: RouteSuggestRequest): Promise<SuggestedRoute> {
+  const res = await fetch('/api/route-suggest', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const json = await res.json();
+  if (!res.ok || !json.success || !json.data) {
+    throw new Error(json.error || 'Không thể đề xuất lộ trình lúc này');
+  }
+  return json.data;
+}
+
 export async function saveRestaurantApi(restaurant: Restaurant): Promise<Restaurant> {
   const res = await fetch('/api/restaurants', {
     method: 'POST',
@@ -100,44 +130,68 @@ export async function updateRestaurantApi(
   return json.data;
 }
 
-export async function deleteRestaurantApi(id: string): Promise<void> {
-  const res = await fetch(`/api/restaurants/${encodeURIComponent(id)}`, {
-    method: 'DELETE',
+export async function verifyPrivateKeyApi(privateKey: string): Promise<void> {
+  const res = await fetch('/api/verify-key', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ privateKey }),
   });
   const json = await res.json();
-  if (!json.success) throw new Error(json.error || 'Failed to delete restaurant');
+  if (!res.ok || !json.success) {
+    throw new Error(json.error || 'Mật khẩu xác nhận không chính xác');
+  }
+}
+
+export async function deleteRestaurantApi(id: string, privateKey: string): Promise<void> {
+  const res = await fetch(`/api/restaurants/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    headers: { 'x-private-key': privateKey },
+  });
+  const json = await res.json();
+  if (!res.ok || !json.success) throw new Error(json.error || 'Failed to delete restaurant');
 }
 
 export async function bulkUpdateRestaurantsApi(
   items: Restaurant[],
-  mode: 'replace' | 'append'
+  mode: 'replace' | 'append',
+  privateKey?: string
 ): Promise<Restaurant[]> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (privateKey) {
+    headers['x-private-key'] = privateKey;
+  }
   const res = await fetch('/api/restaurants', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     body: JSON.stringify({ mode, items }),
   });
   const json = await res.json();
-  if (!json.success) throw new Error(json.error || 'Failed to bulk update restaurants');
+  if (!res.ok || !json.success) throw new Error(json.error || 'Failed to bulk update restaurants');
   return json.data;
 }
 
-export async function bulkDeleteRestaurantsApi(ids: string[]): Promise<void> {
+export async function bulkDeleteRestaurantsApi(ids: string[], privateKey: string): Promise<void> {
   const res = await fetch('/api/restaurants', {
     method: 'DELETE',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      'x-private-key': privateKey,
+    },
     body: JSON.stringify({ ids }),
   });
   const json = await res.json();
-  if (!json.success) throw new Error(json.error || 'Failed to delete restaurants');
+  if (!res.ok || !json.success) throw new Error(json.error || 'Failed to delete restaurants');
 }
 
-export async function clearAllRestaurantsApi(): Promise<void> {
+export async function clearAllRestaurantsApi(privateKey: string): Promise<void> {
   const res = await fetch('/api/restaurants', {
     method: 'DELETE',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      'x-private-key': privateKey,
+    },
     body: JSON.stringify({ all: true }),
   });
   const json = await res.json();
-  if (!json.success) throw new Error(json.error || 'Failed to clear all restaurants');
+  if (!res.ok || !json.success) throw new Error(json.error || 'Failed to clear all restaurants');
 }

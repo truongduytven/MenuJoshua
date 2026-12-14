@@ -72,3 +72,37 @@ export function parseGoogleMapsUrl(url: string): {
     cleanUrl: trimmed,
   };
 }
+
+/**
+ * Build a multi-stop Google Maps Directions URL starting from Stop 1 using two-wheeler mode.
+ */
+export function buildGoogleMapsMultiStopUrl(
+  stops: { name: string; address?: string }[]
+): string {
+  const queries = stops
+    .map((stop) => `${stop.name} ${stop.address || ''}`.trim())
+    .filter(Boolean);
+
+  if (queries.length === 0) {
+    return 'https://www.google.com/maps';
+  }
+
+  const params = new URLSearchParams({
+    api: '1',
+    travelmode: 'two-wheeler',
+  });
+
+  if (queries.length === 1) {
+    params.set('destination', queries[0]);
+    return `https://www.google.com/maps/dir/?${params.toString()}`;
+  }
+
+  params.set('origin', queries[0]);
+  params.set('destination', queries[queries.length - 1]);
+
+  if (queries.length > 2) {
+    params.set('waypoints', queries.slice(1, -1).join('|'));
+  }
+
+  return `https://www.google.com/maps/dir/?${params.toString()}`;
+}

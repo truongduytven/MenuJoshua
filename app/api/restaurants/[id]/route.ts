@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { sql } from '@/lib/db';
 import { resolveRestaurantImageUrl } from '@/lib/cloudinary';
+import { normalizeProvinceId } from '@/lib/provinces';
+import { normalizeCategoryId } from '@/lib/categories';
+import { requirePrivateKeyResponse } from '@/lib/auth';
 import { mapRowToRestaurant } from '../route';
 
 // PUT or PATCH /api/restaurants/[id]
@@ -20,6 +23,14 @@ export async function PUT(
     const current = existing[0];
     const name = body.name !== undefined ? body.name : current.name;
     const address = body.address !== undefined ? body.address : current.address;
+    const province =
+      body.province !== undefined
+        ? normalizeProvinceId(body.province)
+        : normalizeProvinceId(current.province);
+    const category =
+      body.category !== undefined
+        ? normalizeCategoryId(body.category)
+        : normalizeCategoryId(current.category);
     const imageUrl =
       body.imageUrl !== undefined
         ? await resolveRestaurantImageUrl(body.imageUrl, id)
@@ -40,6 +51,8 @@ export async function PUT(
       UPDATE restaurants SET
         name = ${name},
         address = ${address},
+        province = ${province},
+        category = ${category},
         image_url = ${imageUrl},
         note = ${note || null},
         is_favorite = ${isFavorite},
@@ -59,12 +72,16 @@ export async function PUT(
   }
 }
 
-// DELETE /api/restaurants/[id]
+// DELETE /api/restaurants/[id] - requires PRIVATE_KEY
 export async function DELETE(
-  _req: NextRequest,
+  req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const body = await req.json().catch(() => ({}));
+    const authError = requirePrivateKeyResponse(req, body);
+    if (authError) return authError;
+
     const { id } = await params;
     await sql`DELETE FROM restaurants WHERE id = ${id};`;
     return NextResponse.json({ success: true, message: 'Đã xóa quán thành công' });

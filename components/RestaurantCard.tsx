@@ -14,8 +14,11 @@ import {
   Utensils,
   Heart,
   Sparkles,
+  Tag,
 } from 'lucide-react';
 import { soundManager } from '@/lib/audio';
+import { getProvinceLabel } from '@/lib/provinces';
+import { getCategoryMeta } from '@/lib/categories';
 
 interface RestaurantCardProps {
   restaurant: Restaurant;
@@ -246,10 +249,29 @@ export function RestaurantCard({
           </h3>
 
           {/* Address */}
-          <p className="text-xs text-[var(--color-text-secondary)] flex items-start gap-1.5 mt-1 line-clamp-1">
+          <p className="text-xs text-[var(--color-text-secondary)] flex items-start gap-1.5 mt-1.5 line-clamp-1">
             <MapPin className="w-3.5 h-3.5 text-stone-400 shrink-0 mt-0.5" />
             <span>{restaurant.address || 'Chưa cập nhật địa chỉ'}</span>
           </p>
+
+          {/* Province & Category Badges (below address) */}
+          {(() => {
+            const categoryMeta = getCategoryMeta(restaurant.category);
+            return (
+              <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-[var(--color-primary-light)] text-[var(--color-primary)] border border-[var(--color-primary)]/15 max-w-full">
+                  <MapPin className="w-3 h-3 shrink-0" />
+                  <span className="truncate">{getProvinceLabel(restaurant.province)}</span>
+                </span>
+                <span
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold border ${categoryMeta.badgeClass}`}
+                >
+                  <Tag className="w-3 h-3 shrink-0" />
+                  <span>{categoryMeta.label}</span>
+                </span>
+              </div>
+            );
+          })()}
 
           {/* Note if any */}
           {restaurant.note && (

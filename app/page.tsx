@@ -11,18 +11,25 @@ import {
   saveStoredSoundEnabled,
 } from '@/lib/storage';
 import { soundManager } from '@/lib/audio';
+import { DEFAULT_PROVINCE_ID, getProvinceLabel } from '@/lib/provinces';
+import { DEFAULT_CATEGORY_ID, getCategoryMeta } from '@/lib/categories';
 import {
   fetchRestaurantsApi,
   uploadImageApi,
+  classifyRestaurantApi,
   saveRestaurantApi,
   updateRestaurantApi,
   deleteRestaurantApi,
   bulkUpdateRestaurantsApi,
+  bulkDeleteRestaurantsApi,
+  clearAllRestaurantsApi,
 } from '@/lib/api';
+import { ConfirmPrivateKeyModal } from '@/components/ConfirmPrivateKeyModal';
+import { RoutePlannerModal } from '@/components/RoutePlannerModal';
 import { ToastProvider, useToast } from '@/components/ToastContext';
 import { Navbar } from '@/components/Navbar';
 import { HeroBanner } from '@/components/HeroBanner';
-import { FilterBar } from '@/components/FilterBar';
+import { FilterBar, StatusFilter } from '@/components/FilterBar';
 import { RestaurantCard } from '@/components/RestaurantCard';
 import { RestaurantDetailModal } from '@/components/RestaurantDetailModal';
 import { AddEditRestaurantModal } from '@/components/AddEditRestaurantModal';
@@ -46,6 +53,9 @@ function MainApp() {
 
   // Filter & Search State
   const [searchQuery, setSearchQuery] = useState('');
+  const [selectedProvince, setSelectedProvince] = useState<string>('all');
+  const [selectedCategory, setSelectedCategory] = useState<string>('all');
+  const [selectedStatus, setSelectedStatus] = useState<StatusFilter>('all');
 
   // Modals state
   const [isAddEditOpen, setIsAddEditOpen] = useState(false);
@@ -62,6 +72,8 @@ function MainApp() {
 
   const [isThemeModalOpen, setIsThemeModalOpen] = useState(false);
   const [isDataManagerOpen, setIsDataManagerOpen] = useState(false);
+  const [isRoutePlannerOpen, setIsRoutePlannerOpen] = useState(false);
+  const [pendingDeleteRestaurant, setPendingDeleteRestaurant] = useState<Restaurant | null>(null);
 
   // Initialize data from local storage & DB on mount
   useEffect(() => {
@@ -110,17 +122,31 @@ function MainApp() {
     saveStoredTheme(theme);
   };
 
-  // Bulk update restaurants handler (for JSON import / reset / bulk delete)
-  const handleUpdateAllRestaurants = async (newList: Restaurant[]) => {
-    try {
-      const savedList = await bulkUpdateRestaurantsApi(newList, 'replace');
-      setRestaurants(savedList);
-      saveStoredRestaurants(savedList);
-    } catch (e) {
-      console.error('Failed to sync bulk update to DB:', e);
-      setRestaurants(newList);
-      saveStoredRestaurants(newList);
-    }
+  // Bulk update restaurants handler (for JSON import / reset)
+  const handleUpdateAllRestaurants = async (
+    newList: Restaurant[],
+    options?: { mode?: 'replace' | 'append'; privateKey?: string }
+  ) => {
+    const mode = options?.mode || 'replace';
+    const savedList = await bulkUpdateRestaurantsApi(newList, mode, options?.privateKey);
+    setRestaurants(savedList);
+    saveStoredRestaurants(savedList);
+  };
+
+  // Bulk delete selected restaurants (requires PRIVATE_KEY)
+  const handleBulkDeleteRestaurants = async (ids: string[], privateKey: string) => {
+    await bulkDeleteRestaurantsApi(ids, privateKey);
+    const idSet = new Set(ids);
+    const remaining = restaurants.filter((r) => !idSet.has(r.id));
+    setRestaurants(remaining);
+    saveStoredRestaurants(remaining);
+  };
+
+  // Clear all restaurants (requires PRIVATE_KEY)
+  const handleClearAllRestaurants = async (privateKey: string) => {
+    await clearAllRestaurantsApi(privateKey);
+    setRestaurants([]);
+    saveStoredRestaurants([]);
   };
 
   // Toggle favorite (Thả tim)
@@ -202,16 +228,32 @@ function MainApp() {
 
   // Save new or updated restaurant
   const handleSaveRestaurant = async (item: Restaurant, imageFile?: File | null) => {
-    const exists = restaurants.some((r) => r.id === item.id);
+    const existingItem = restaurants.find((r) => r.id === item.id);
+    const exists = Boolean(existingItem);
 
     try {
       let itemToSave = item;
       if (imageFile) {
         const uploadedUrl = await uploadImageApi(imageFile, item.id);
-        itemToSave = { ...item, imageUrl: uploadedUrl };
+        itemToSave = { ...itemToSave, imageUrl: uploadedUrl };
       } else if (/^data:image\/[a-zA-Z0-9+.-]+;base64,/i.test(item.imageUrl)) {
         const uploadedUrl = await uploadImageApi(item.imageUrl, item.id);
-        itemToSave = { ...item, imageUrl: uploadedUrl };
+        itemToSave = { ...itemToSave, imageUrl: uploadedUrl };
+      }
+
+      const shouldClassify =
+        !exists ||
+        !itemToSave.category ||
+        existingItem?.name !== itemToSave.name ||
+        (existingItem?.note || '') !== (itemToSave.note || '');
+
+      if (shouldClassify) {
+        const category = await classifyRestaurantApi({
+          name: itemToSave.name,
+          address: itemToSave.address,
+          note: itemToSave.note,
+        });
+        itemToSave = { ...itemToSave, category };
       }
 
       const savedItem = await saveRestaurantApi(itemToSave);
@@ -247,47 +289,71 @@ function MainApp() {
     }
   };
 
-  // Delete restaurant with Undo capability
-  const handleDeleteRestaurant = async (id: string) => {
-    const deletedItem = restaurants.find((r) => r.id === id);
-    if (!deletedItem) return;
+  // Request single restaurant delete (opens PRIVATE_KEY confirmation modal)
+  const handleDeleteRestaurant = (id: string) => {
+    const target = restaurants.find((r) => r.id === id);
+    if (!target) return;
+    setPendingDeleteRestaurant(target);
+  };
 
-    const remaining = restaurants.filter((r) => r.id !== id);
+  const handleConfirmDeleteSingleRestaurant = async (privateKey: string) => {
+    if (!pendingDeleteRestaurant) return;
+    const deletedItem = pendingDeleteRestaurant;
+    await deleteRestaurantApi(deletedItem.id, privateKey);
+
+    const remaining = restaurants.filter((r) => r.id !== deletedItem.id);
     setRestaurants(remaining);
     saveStoredRestaurants(remaining);
-
-    try {
-      await deleteRestaurantApi(id);
-    } catch (e) {
-      console.error('Failed to delete restaurant from DB:', e);
+    if (viewingRestaurant?.id === deletedItem.id) {
+      setViewingRestaurant(null);
+    }
+    if (winningRestaurant?.id === deletedItem.id) {
+      setWinningRestaurant(null);
     }
 
     showToast({
-      title: `Đã xóa quán "${deletedItem.name}"`,
+      title: `✓ Đã xóa quán "${deletedItem.name}"`,
       type: 'info',
-      action: {
-        label: 'Hoàn tác',
-        onClick: async () => {
-          const restored = [deletedItem, ...remaining];
-          setRestaurants(restored);
-          saveStoredRestaurants(restored);
-          try {
-            await saveRestaurantApi(deletedItem);
-          } catch (e) {
-            console.error('Failed to restore restaurant in DB:', e);
-          }
-          showToast({
-            title: `✓ Đã khôi phục quán "${deletedItem.name}"`,
-            type: 'success',
-          });
-        },
-      },
     });
   };
 
-  // Filter & Sort Logic (Newest first by default, filtered by search query)
+  const provinceCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const r of restaurants) {
+      const provId = r.province || DEFAULT_PROVINCE_ID;
+      counts[provId] = (counts[provId] || 0) + 1;
+    }
+    return counts;
+  }, [restaurants]);
+
+  const categoryCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const r of restaurants) {
+      const catId = r.category || DEFAULT_CATEGORY_ID;
+      counts[catId] = (counts[catId] || 0) + 1;
+    }
+    return counts;
+  }, [restaurants]);
+
+  // Filter & Sort Logic (Newest first by default, filtered by province, category, status & search query)
   const filteredRestaurants = useMemo(() => {
     let result = [...restaurants];
+
+    if (selectedProvince !== 'all') {
+      result = result.filter((r) => (r.province || DEFAULT_PROVINCE_ID) === selectedProvince);
+    }
+
+    if (selectedCategory !== 'all') {
+      result = result.filter((r) => (r.category || DEFAULT_CATEGORY_ID) === selectedCategory);
+    }
+
+    if (selectedStatus === 'eaten') {
+      result = result.filter((r) => r.eaten);
+    } else if (selectedStatus === 'uneaten') {
+      result = result.filter((r) => !r.eaten);
+    } else if (selectedStatus === 'favorite') {
+      result = result.filter((r) => r.isFavorite);
+    }
 
     // Search query
     if (searchQuery.trim()) {
@@ -296,6 +362,8 @@ function MainApp() {
         (r) =>
           r.name.toLowerCase().includes(q) ||
           r.address.toLowerCase().includes(q) ||
+          getProvinceLabel(r.province).toLowerCase().includes(q) ||
+          getCategoryMeta(r.category).label.toLowerCase().includes(q) ||
           (r.note && r.note.toLowerCase().includes(q))
       );
     }
@@ -304,7 +372,14 @@ function MainApp() {
     result.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 
     return result;
-  }, [restaurants, searchQuery]);
+  }, [restaurants, searchQuery, selectedProvince, selectedCategory, selectedStatus]);
+
+  const handleResetFilters = () => {
+    setSearchQuery('');
+    setSelectedProvince('all');
+    setSelectedCategory('all');
+    setSelectedStatus('all');
+  };
 
   // Statistics
   const eatenCount = useMemo(() => restaurants.filter((r) => r.eaten).length, [restaurants]);
@@ -374,6 +449,7 @@ function MainApp() {
           setEditingRestaurant(null);
           setIsAddEditOpen(true);
         }}
+        onOpenRoutePlanner={() => setIsRoutePlannerOpen(true)}
         onOpenThemeModal={() => setIsThemeModalOpen(true)}
         onOpenDataManagerModal={() => setIsDataManagerOpen(true)}
       />
@@ -383,6 +459,7 @@ function MainApp() {
         {/* Central Playful Hero CTA Banner */}
         <HeroBanner
           onOpenPicker={() => handleOpenPicker(false)}
+          onOpenRoutePlanner={() => setIsRoutePlannerOpen(true)}
           onOpenAddModal={() => {
             setEditingRestaurant(null);
             setIsAddEditOpen(true);
@@ -421,14 +498,31 @@ function MainApp() {
         <FilterBar
           searchQuery={searchQuery}
           onSearchChange={setSearchQuery}
+          selectedProvince={selectedProvince}
+          onProvinceChange={setSelectedProvince}
+          provinceCounts={provinceCounts}
+          selectedCategory={selectedCategory}
+          onCategoryChange={setSelectedCategory}
+          categoryCounts={categoryCounts}
+          selectedStatus={selectedStatus}
+          onStatusChange={setSelectedStatus}
           viewMode={viewMode}
           onViewModeChange={setViewMode}
+          onResetFilters={handleResetFilters}
         />
 
         {/* Dynamic View: Quizlet Flashcard vs Grid */}
         {viewMode === 'flashcard' ? (
           <QuizletCardDeck
-            restaurants={filteredRestaurants.length > 0 ? filteredRestaurants : restaurants}
+            restaurants={
+              filteredRestaurants.length > 0 ||
+              searchQuery.trim() ||
+              selectedProvince !== 'all' ||
+              selectedCategory !== 'all' ||
+              selectedStatus !== 'all'
+                ? filteredRestaurants
+                : restaurants
+            }
             onToggleFavorite={handleToggleFavorite}
             onToggleEaten={handleToggleEaten}
             onOpenPicker={handleOpenPicker}
@@ -490,15 +584,13 @@ function MainApp() {
                   Không tìm thấy quán nào phù hợp
                 </h3>
                 <p className="text-xs text-[var(--color-text-secondary)] mt-1 max-w-xs mx-auto">
-                  Thử xóa bớt từ khóa tìm kiếm nhé.
+                  Thử xóa bớt từ khóa tìm kiếm hoặc chọn lại bộ lọc nhé.
                 </p>
                 <button
-                  onClick={() => {
-                    setSearchQuery('');
-                  }}
+                  onClick={handleResetFilters}
                   className="mt-4 px-4 py-2 rounded-xl bg-[var(--color-surface-subtle)] border border-[var(--color-border)] text-xs font-bold text-[var(--color-text-primary)] hover:bg-[var(--color-border-subtle)]"
                 >
-                  Đặt lại tìm kiếm
+                  Đặt lại bộ lọc
                 </button>
               </>
             )}
@@ -572,10 +664,21 @@ function MainApp() {
         onToggleSound={handleToggleSound}
         onSelectTheme={handleSelectTheme}
         onClose={() => setIsThemeModalOpen(false)}
-        onDataReset={() => {
-          setRestaurants(getStoredRestaurants());
+        onResetSampleWithKey={async (sampleList, privateKey) => {
+          await handleUpdateAllRestaurants(sampleList, { mode: 'replace', privateKey });
           setCurrentTheme(getStoredTheme());
           setSoundEnabled(getStoredSoundEnabled());
+          showToast({
+            title: '✓ Đã khôi phục dữ liệu mẫu 10 quán ban đầu!',
+            type: 'success',
+          });
+        }}
+        onImportReplaceWithKey={async (importedList, privateKey) => {
+          await handleUpdateAllRestaurants(importedList, { mode: 'replace', privateKey });
+          showToast({
+            title: `✓ Đã nhập và thay thế ${importedList.length} quán ăn!`,
+            type: 'success',
+          });
         }}
       />
 
@@ -585,7 +688,36 @@ function MainApp() {
         restaurants={restaurants}
         onClose={() => setIsDataManagerOpen(false)}
         onUpdateRestaurants={handleUpdateAllRestaurants}
+        onBulkDeleteRestaurants={handleBulkDeleteRestaurants}
+        onClearAllRestaurants={handleClearAllRestaurants}
         onShowToast={showToast}
+      />
+
+      {/* 7. PRIVATE_KEY Confirmation Modal for single restaurant deletion */}
+      <ConfirmPrivateKeyModal
+        isOpen={pendingDeleteRestaurant !== null}
+        title="Xác nhận xóa quán ăn"
+        description={
+          pendingDeleteRestaurant
+            ? `Bạn chuẩn bị xóa quán "${pendingDeleteRestaurant.name}". Nhập đúng PRIVATE_KEY để xác nhận xóa khỏi hệ thống.`
+            : ''
+        }
+        confirmLabel="Xác nhận xóa"
+        onClose={() => setPendingDeleteRestaurant(null)}
+        onConfirm={handleConfirmDeleteSingleRestaurant}
+      />
+
+      {/* 8. AI Route Planner Modal */}
+      <RoutePlannerModal
+        isOpen={isRoutePlannerOpen}
+        restaurants={restaurants}
+        defaultProvince={selectedProvince}
+        onClose={() => setIsRoutePlannerOpen(false)}
+        onViewRestaurant={(res) => {
+          setViewingRestaurant(res);
+          setIsDetailOpen(true);
+        }}
+        onToggleEaten={handleToggleEaten}
       />
     </div>
   );

@@ -21,12 +21,20 @@ import {
 } from 'lucide-react';
 import { soundManager } from '@/lib/audio';
 import { INITIAL_RESTAURANTS } from '@/lib/storage';
+import { DEFAULT_PROVINCE_ID, normalizeProvinceId } from '@/lib/provinces';
+import { isValidCategoryId, normalizeCategoryId } from '@/lib/categories';
+import { ConfirmPrivateKeyModal } from '@/components/ConfirmPrivateKeyModal';
 
 interface DataManagerModalProps {
   isOpen: boolean;
   restaurants: Restaurant[];
   onClose: () => void;
-  onUpdateRestaurants: (newList: Restaurant[]) => void;
+  onUpdateRestaurants: (
+    newList: Restaurant[],
+    options?: { mode?: 'replace' | 'append'; privateKey?: string }
+  ) => Promise<void> | void;
+  onBulkDeleteRestaurants: (ids: string[], privateKey: string) => Promise<void> | void;
+  onClearAllRestaurants: (privateKey: string) => Promise<void> | void;
   onShowToast: (msg: { title: string; description?: string; type?: 'success' | 'info' | 'warning' | 'error' }) => void;
 }
 
@@ -34,11 +42,13 @@ const SAMPLE_JSON_TEMPLATE = `[
   {
     "name": "Phở Bò Gia Truyền",
     "address": "45 Hàng Đồng, Hoàn Kiếm, Hà Nội",
+    "province": "01",
     "imageUrl": "https://images.unsplash.com/photo-1582878826629-29b7ad1cdc43?w=800&auto=format&fit=crop&q=80"
   },
   {
     "name": "Bún Đậu Mắm Tôm Cô Hương",
-    "address": "174 Nguyễn Trãi, Thanh Xuân, Hà Nội",
+    "address": "174 Nguyễn Trãi, Quận 1, TP.HCM",
+    "province": "79",
     "imageUrl": "https://images.unsplash.com/photo-1559847844-5315695dadae?w=800&auto=format&fit=crop&q=80"
   }
 ]`;
@@ -48,6 +58,8 @@ export function DataManagerModal({
   restaurants,
   onClose,
   onUpdateRestaurants,
+  onBulkDeleteRestaurants,
+  onClearAllRestaurants,
   onShowToast,
 }: DataManagerModalProps) {
   const [activeTab, setActiveTab] = useState<'import' | 'export' | 'bulk-delete'>('import');
@@ -63,7 +75,15 @@ export function DataManagerModal({
 
   // Bulk delete state
   const [selectedDeleteIds, setSelectedDeleteIds] = useState<string[]>([]);
-  const [confirmClearAll, setConfirmClearAll] = useState(false);
+
+  // PRIVATE_KEY confirmation state
+  const [pendingAction, setPendingAction] = useState<
+    | { type: 'bulk-delete'; ids: string[] }
+    | { type: 'clear-all' }
+    | { type: 'reset-sample' }
+    | { type: 'import-replace'; items: Restaurant[] }
+    | null
+  >(null);
 
   if (!isOpen) return null;
 
@@ -119,7 +139,7 @@ export function DataManagerModal({
   };
 
   // Execute Import
-  const handleExecuteImport = () => {
+  const handleExecuteImport = async () => {
     if (!jsonInput.trim()) return;
 
     try {
@@ -131,12 +151,21 @@ export function DataManagerModal({
         .map((item, idx) => {
           const name = String(item.name || item.title || item.mon || item['tên'] || item['tên món'] || '').trim();
           const address = String(item.address || item.diaChi || item['địa chỉ'] || '').trim();
+          const province = normalizeProvinceId(
+            item.province || item.tinhThanh || item['tỉnh thành'] || DEFAULT_PROVINCE_ID
+          );
+          const rawCategory = item.category || item.phanLoai || item['phân loại'];
+          const category = isValidCategoryId(rawCategory)
+            ? normalizeCategoryId(rawCategory)
+            : undefined;
           const imageUrl = String(item.imageUrl || item.image || item.image_url || item.url || item.photo || '').trim();
 
           return {
             id: item.id || `res_${Date.now()}_${idx}_${Math.random().toString(36).substr(2, 5)}`,
             name,
             address,
+            province,
+            ...(category ? { category } : {}),
             imageUrl,
             note: item.note ? String(item.note).trim() : undefined,
             eaten: Boolean(item.eaten),
@@ -151,25 +180,24 @@ export function DataManagerModal({
         return;
       }
 
-      let updatedList: Restaurant[];
       if (importMode === 'replace') {
-        updatedList = newItems;
-      } else {
-        // Append & avoid duplicate IDs
-        const existingIds = new Set(restaurants.map((r) => r.id));
-        const filteredNew = newItems.map((item) =>
-          existingIds.has(item.id)
-            ? { ...item, id: `res_${Date.now()}_${Math.random().toString(36).substr(2, 5)}` }
-            : item
-        );
-        updatedList = [...filteredNew, ...restaurants];
+        setPendingAction({ type: 'import-replace', items: newItems });
+        return;
       }
 
+      // Append & avoid duplicate IDs
+      const existingIds = new Set(restaurants.map((r) => r.id));
+      const filteredNew = newItems.map((item) =>
+        existingIds.has(item.id)
+          ? { ...item, id: `res_${Date.now()}_${Math.random().toString(36).substr(2, 5)}` }
+          : item
+      );
+
+      await onUpdateRestaurants(filteredNew, { mode: 'append' });
       soundManager.playSuccessChime();
-      onUpdateRestaurants(updatedList);
       onShowToast({
         title: `✓ Đã nhập thành công ${newItems.length} món ăn!`,
-        description: importMode === 'replace' ? 'Đã thay thế toàn bộ danh sách cũ.' : 'Đã gộp thêm vào danh sách hiện tại.',
+        description: 'Đã gộp thêm vào danh sách hiện tại.',
         type: 'success',
       });
       onClose();
@@ -181,9 +209,11 @@ export function DataManagerModal({
   // Copy JSON to clipboard
   const handleCopyJson = () => {
     soundManager.playClick();
-    const cleanData = restaurants.map(({ name, address, imageUrl }) => ({
+    const cleanData = restaurants.map(({ name, address, province, category, imageUrl }) => ({
       name,
       address,
+      province: province || DEFAULT_PROVINCE_ID,
+      ...(category ? { category } : {}),
       imageUrl,
     }));
     navigator.clipboard.writeText(JSON.stringify(cleanData, null, 2));
@@ -198,9 +228,11 @@ export function DataManagerModal({
   // Download JSON file
   const handleDownloadJson = () => {
     soundManager.playClick();
-    const cleanData = restaurants.map(({ name, address, imageUrl }) => ({
+    const cleanData = restaurants.map(({ name, address, province, category, imageUrl }) => ({
       name,
       address,
+      province: province || DEFAULT_PROVINCE_ID,
+      ...(category ? { category } : {}),
       imageUrl,
     }));
     const dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(cleanData, null, 2));
@@ -238,37 +270,67 @@ export function DataManagerModal({
   const handleExecuteBulkDelete = () => {
     if (selectedDeleteIds.length === 0) return;
     soundManager.playClick();
-    const count = selectedDeleteIds.length;
-    const remaining = restaurants.filter((r) => !selectedDeleteIds.includes(r.id));
-    onUpdateRestaurants(remaining);
-    setSelectedDeleteIds([]);
-    onShowToast({
-      title: `✓ Đã xóa ${count} quán ăn khỏi danh sách!`,
-      type: 'info',
-    });
+    setPendingAction({ type: 'bulk-delete', ids: selectedDeleteIds });
   };
 
   // Clear all restaurants
   const handleClearAll = () => {
     soundManager.playClick();
-    onUpdateRestaurants([]);
-    setConfirmClearAll(false);
-    onShowToast({
-      title: 'Đã xóa trắng toàn bộ danh sách quán ăn!',
-      type: 'info',
-    });
-    onClose();
+    setPendingAction({ type: 'clear-all' });
   };
 
   // Reset to default sample restaurants
   const handleResetSampleData = () => {
-    soundManager.playSuccessChime();
-    onUpdateRestaurants(INITIAL_RESTAURANTS);
-    onShowToast({
-      title: '✓ Đã khôi phục dữ liệu mẫu gốc!',
-      type: 'success',
-    });
-    onClose();
+    soundManager.playClick();
+    setPendingAction({ type: 'reset-sample' });
+  };
+
+  const handleConfirmWithKey = async (privateKey: string) => {
+    if (!pendingAction) return;
+
+    if (pendingAction.type === 'bulk-delete') {
+      const count = pendingAction.ids.length;
+      await onBulkDeleteRestaurants(pendingAction.ids, privateKey);
+      setSelectedDeleteIds([]);
+      onShowToast({
+        title: `✓ Đã xóa ${count} quán ăn khỏi danh sách!`,
+        type: 'info',
+      });
+      return;
+    }
+
+    if (pendingAction.type === 'clear-all') {
+      await onClearAllRestaurants(privateKey);
+      setSelectedDeleteIds([]);
+      onShowToast({
+        title: 'Đã xóa trắng toàn bộ danh sách quán ăn!',
+        type: 'info',
+      });
+      onClose();
+      return;
+    }
+
+    if (pendingAction.type === 'reset-sample') {
+      await onUpdateRestaurants(INITIAL_RESTAURANTS, { mode: 'replace', privateKey });
+      soundManager.playSuccessChime();
+      onShowToast({
+        title: '✓ Đã khôi phục dữ liệu mẫu gốc!',
+        type: 'success',
+      });
+      onClose();
+      return;
+    }
+
+    if (pendingAction.type === 'import-replace') {
+      await onUpdateRestaurants(pendingAction.items, { mode: 'replace', privateKey });
+      soundManager.playSuccessChime();
+      onShowToast({
+        title: `✓ Đã nhập thành công ${pendingAction.items.length} món ăn!`,
+        description: 'Đã thay thế toàn bộ danh sách cũ.',
+        type: 'success',
+      });
+      onClose();
+    }
   };
 
   return (
@@ -485,9 +547,11 @@ export function DataManagerModal({
               <div className="relative">
                 <pre className="w-full max-h-72 overflow-y-auto p-4 rounded-2xl bg-[var(--color-surface-subtle)] border border-[var(--color-border)] text-xs font-mono text-[var(--color-text-primary)] leading-relaxed select-all no-scrollbar">
                   {JSON.stringify(
-                    restaurants.map(({ name, address, imageUrl }) => ({
+                    restaurants.map(({ name, address, province, category, imageUrl }) => ({
                       name,
                       address,
+                      province: province || DEFAULT_PROVINCE_ID,
+                      ...(category ? { category } : {}),
                       imageUrl,
                     })),
                     null,
@@ -596,38 +660,44 @@ export function DataManagerModal({
                   <span>Khôi phục dữ liệu mẫu gốc</span>
                 </button>
 
-                {!confirmClearAll ? (
-                  <button
-                    type="button"
-                    onClick={() => setConfirmClearAll(true)}
-                    className="px-3.5 py-2 rounded-xl bg-rose-50 text-rose-600 dark:bg-rose-950/40 dark:text-rose-300 border border-rose-200 dark:border-rose-900/50 text-xs font-black hover:bg-rose-100 transition-colors"
-                  >
-                    Xóa trắng toàn bộ ({restaurants.length} quán)
-                  </button>
-                ) : (
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs text-rose-600 font-bold">Xác nhận xóa hết?</span>
-                    <button
-                      type="button"
-                      onClick={handleClearAll}
-                      className="px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-black shadow-xs hover:bg-rose-700"
-                    >
-                      Đồng ý xóa sạch
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmClearAll(false)}
-                      className="px-2.5 py-1.5 rounded-lg text-xs font-bold text-stone-500 hover:bg-stone-100 dark:hover:bg-stone-800"
-                    >
-                      Hủy
-                    </button>
-                  </div>
-                )}
+                <button
+                  type="button"
+                  onClick={handleClearAll}
+                  disabled={restaurants.length === 0}
+                  className="px-3.5 py-2 rounded-xl bg-rose-50 text-rose-600 dark:bg-rose-950/40 dark:text-rose-300 border border-rose-200 dark:border-rose-900/50 text-xs font-black hover:bg-rose-100 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  Xóa trắng toàn bộ ({restaurants.length} quán)
+                </button>
               </div>
             </div>
           )}
         </div>
       </div>
+
+      <ConfirmPrivateKeyModal
+        isOpen={pendingAction !== null}
+        title={
+          pendingAction?.type === 'bulk-delete'
+            ? `Xóa ${pendingAction.ids.length} quán đã chọn`
+            : pendingAction?.type === 'clear-all'
+            ? `Xóa trắng toàn bộ (${restaurants.length} quán)`
+            : pendingAction?.type === 'reset-sample'
+            ? 'Khôi phục dữ liệu mẫu gốc'
+            : 'Thay thế toàn bộ danh sách'
+        }
+        description={
+          pendingAction?.type === 'bulk-delete'
+            ? `Hành động này sẽ xóa ${pendingAction.ids.length} quán đã chọn khỏi database. Vui lòng nhập PRIVATE_KEY để xác nhận.`
+            : pendingAction?.type === 'clear-all'
+            ? `Toàn bộ ${restaurants.length} quán ăn hiện có sẽ bị xóa sạch khỏi database. Vui lòng nhập PRIVATE_KEY để xác nhận.`
+            : pendingAction?.type === 'reset-sample'
+            ? 'Toàn bộ dữ liệu hiện tại sẽ bị xóa và thay thế bằng dữ liệu mẫu gốc. Vui lòng nhập PRIVATE_KEY để xác nhận.'
+            : 'Chế độ "Thay thế toàn bộ" sẽ xóa dữ liệu hiện tại và nạp danh sách JSON mới. Vui lòng nhập PRIVATE_KEY để xác nhận.'
+        }
+        confirmLabel="Xác nhận thực hiện"
+        onClose={() => setPendingAction(null)}
+        onConfirm={handleConfirmWithKey}
+      />
     </div>
   );
 }

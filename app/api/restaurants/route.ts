@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { sql } from '@/lib/db';
 import { resolveRestaurantImageUrl } from '@/lib/cloudinary';
+import { DEFAULT_PROVINCE_ID, normalizeProvinceId } from '@/lib/provinces';
+import { isValidCategoryId, normalizeCategoryId } from '@/lib/categories';
+import { classifyRestaurantWithGemini } from '@/lib/gemini';
+import { requirePrivateKeyResponse } from '@/lib/auth';
 import { Restaurant } from '@/types/restaurant';
 
 // Helper to convert DB snake_case row to Restaurant type
@@ -9,6 +13,8 @@ export function mapRowToRestaurant(row: any): Restaurant {
     id: row.id,
     name: row.name,
     address: row.address || '',
+    province: normalizeProvinceId(row.province),
+    category: normalizeCategoryId(row.category),
     imageUrl: row.image_url || '',
     note: row.note || undefined,
     isFavorite: Boolean(row.is_favorite),
@@ -25,6 +31,8 @@ async function ensureTable() {
       id VARCHAR(255) PRIMARY KEY,
       name VARCHAR(255) NOT NULL,
       address TEXT DEFAULT '',
+      province VARCHAR(16) NOT NULL DEFAULT '79',
+      category VARCHAR(32) NOT NULL DEFAULT '',
       image_url TEXT DEFAULT '',
       note TEXT,
       is_favorite BOOLEAN DEFAULT FALSE,
@@ -33,6 +41,14 @@ async function ensureTable() {
       created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
     );
   `;
+  await sql`
+    ALTER TABLE restaurants
+    ADD COLUMN IF NOT EXISTS province VARCHAR(16) NOT NULL DEFAULT '79';
+  `;
+  await sql`
+    ALTER TABLE restaurants
+    ADD COLUMN IF NOT EXISTS category VARCHAR(32) NOT NULL DEFAULT '';
+  `;
 }
 
 // GET /api/restaurants
@@ -40,7 +56,7 @@ export async function GET() {
   try {
     await ensureTable();
     const rows = await sql`
-      SELECT id, name, address, image_url, note, is_favorite, eaten, eaten_at, created_at 
+      SELECT id, name, address, province, category, image_url, note, is_favorite, eaten, eaten_at, created_at 
       FROM restaurants 
       ORDER BY created_at DESC;
     `;
@@ -55,10 +71,17 @@ export async function GET() {
   }
 }
 
-// Resolve ID, timestamps, and upload base64 imageUrl to Cloudinary if needed
+// Resolve ID, timestamps, AI category classification, and upload base64 imageUrl to Cloudinary if needed
 async function prepareRestaurantForDb(item: Restaurant) {
   const id = item.id || `res_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const name = (item.name || '').trim();
+  const address = (item.address || '').trim();
+  const note = item.note ? item.note.trim() : null;
   const imageUrl = await resolveRestaurantImageUrl(item.imageUrl, id);
+  const province = normalizeProvinceId(item.province || DEFAULT_PROVINCE_ID);
+  const category = isValidCategoryId(item.category)
+    ? item.category
+    : await classifyRestaurantWithGemini({ name, address, note: note || '' });
   const createdAt = item.createdAt ? new Date(item.createdAt).toISOString() : new Date().toISOString();
   const eatenAt = item.eatenAt
     ? new Date(item.eatenAt).toISOString()
@@ -68,10 +91,12 @@ async function prepareRestaurantForDb(item: Restaurant) {
 
   return {
     id,
-    name: (item.name || '').trim(),
-    address: (item.address || '').trim(),
+    name,
+    address,
+    province,
+    category,
     imageUrl,
-    note: item.note ? item.note.trim() : null,
+    note,
     isFavorite: Boolean(item.isFavorite),
     eaten: Boolean(item.eaten),
     eatenAt,
@@ -85,8 +110,11 @@ export async function POST(req: NextRequest) {
     await ensureTable();
     const body = await req.json();
 
-    // Mode: 'bulk-replace' (replace entire list)
+    // Mode: 'bulk-replace' (replace entire list) - requires PRIVATE_KEY
     if (body.mode === 'replace' && Array.isArray(body.items)) {
+      const authError = requirePrivateKeyResponse(req, body);
+      if (authError) return authError;
+
       const items: Restaurant[] = body.items;
       // Upload any base64 images before deleting existing rows so failures don't wipe data
       const preparedItems = [];
@@ -98,11 +126,13 @@ export async function POST(req: NextRequest) {
 
       for (const prepared of preparedItems) {
         await sql`
-          INSERT INTO restaurants (id, name, address, image_url, note, is_favorite, eaten, eaten_at, created_at)
+          INSERT INTO restaurants (id, name, address, province, category, image_url, note, is_favorite, eaten, eaten_at, created_at)
           VALUES (
             ${prepared.id},
             ${prepared.name},
             ${prepared.address},
+            ${prepared.province},
+            ${prepared.category},
             ${prepared.imageUrl},
             ${prepared.note},
             ${prepared.isFavorite},
@@ -123,11 +153,13 @@ export async function POST(req: NextRequest) {
       for (const item of items) {
         const prepared = await prepareRestaurantForDb(item);
         await sql`
-          INSERT INTO restaurants (id, name, address, image_url, note, is_favorite, eaten, eaten_at, created_at)
+          INSERT INTO restaurants (id, name, address, province, category, image_url, note, is_favorite, eaten, eaten_at, created_at)
           VALUES (
             ${prepared.id},
             ${prepared.name},
             ${prepared.address},
+            ${prepared.province},
+            ${prepared.category},
             ${prepared.imageUrl},
             ${prepared.note},
             ${prepared.isFavorite},
@@ -138,6 +170,8 @@ export async function POST(req: NextRequest) {
           ON CONFLICT (id) DO UPDATE SET
             name = EXCLUDED.name,
             address = EXCLUDED.address,
+            province = EXCLUDED.province,
+            category = EXCLUDED.category,
             image_url = EXCLUDED.image_url,
             note = EXCLUDED.note,
             is_favorite = EXCLUDED.is_favorite,
@@ -159,11 +193,13 @@ export async function POST(req: NextRequest) {
     const prepared = await prepareRestaurantForDb(item);
 
     await sql`
-      INSERT INTO restaurants (id, name, address, image_url, note, is_favorite, eaten, eaten_at, created_at)
+      INSERT INTO restaurants (id, name, address, province, category, image_url, note, is_favorite, eaten, eaten_at, created_at)
       VALUES (
         ${prepared.id},
         ${prepared.name},
         ${prepared.address},
+        ${prepared.province},
+        ${prepared.category},
         ${prepared.imageUrl},
         ${prepared.note},
         ${prepared.isFavorite},
@@ -174,6 +210,8 @@ export async function POST(req: NextRequest) {
       ON CONFLICT (id) DO UPDATE SET
         name = EXCLUDED.name,
         address = EXCLUDED.address,
+        province = EXCLUDED.province,
+        category = EXCLUDED.category,
         image_url = EXCLUDED.image_url,
         note = EXCLUDED.note,
         is_favorite = EXCLUDED.is_favorite,
@@ -195,11 +233,14 @@ export async function POST(req: NextRequest) {
   }
 }
 
-// DELETE /api/restaurants (bulk delete or delete all)
+// DELETE /api/restaurants (bulk delete or delete all) - requires PRIVATE_KEY
 export async function DELETE(req: NextRequest) {
   try {
     await ensureTable();
     const body = await req.json().catch(() => ({}));
+
+    const authError = requirePrivateKeyResponse(req, body);
+    if (authError) return authError;
 
     if (body.all) {
       await sql`DELETE FROM restaurants;`;

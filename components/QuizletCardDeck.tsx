@@ -17,8 +17,11 @@ import {
   Layers,
   ArrowLeft,
   ArrowRight,
+  Tag,
 } from 'lucide-react';
 import { soundManager } from '@/lib/audio';
+import { getProvinceLabel } from '@/lib/provinces';
+import { getCategoryMeta } from '@/lib/categories';
 
 interface QuizletCardDeckProps {
   restaurants: Restaurant[];
@@ -387,6 +390,16 @@ export function QuizletCardDeck({
                               <MapPin className="w-4 h-4 text-amber-400 shrink-0" />
                               <span>{item.address || 'Chưa có địa chỉ cụ thể'}</span>
                             </p>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-black/55 text-amber-200 border border-white/15 backdrop-blur-sm">
+                                <MapPin className="w-3 h-3 text-amber-400" />
+                                {getProvinceLabel(item.province)}
+                              </span>
+                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-black/55 text-white border border-white/15 backdrop-blur-sm">
+                                <Tag className="w-3 h-3 text-emerald-300" />
+                                {getCategoryMeta(item.category).label}
+                              </span>
+                            </div>
 
                             {item.note && (
                               <p className="text-xs sm:text-sm text-white/90 italic line-clamp-2 pt-1.5 border-t border-white/20 bg-black/30 px-3 py-1.5 rounded-xl backdrop-blur-xs">
@@ -428,6 +441,23 @@ export function QuizletCardDeck({
                               <MapPin className="w-4 h-4 text-[var(--color-primary)] shrink-0 mt-0.5" />
                               <span>{item.address || 'Chưa cập nhật địa chỉ'}</span>
                             </p>
+                            <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[11px] font-bold bg-[var(--color-primary-light)] text-[var(--color-primary)] border border-[var(--color-primary)]/15">
+                                <MapPin className="w-3 h-3" />
+                                {getProvinceLabel(item.province)}
+                              </span>
+                              {(() => {
+                                const categoryMeta = getCategoryMeta(item.category);
+                                return (
+                                  <span
+                                    className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[11px] font-bold border ${categoryMeta.badgeClass}`}
+                                  >
+                                    <Tag className="w-3 h-3" />
+                                    {categoryMeta.label}
+                                  </span>
+                                );
+                              })()}
+                            </div>
                           </div>
 
                           {item.note && (

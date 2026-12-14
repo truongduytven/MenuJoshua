@@ -12,10 +12,12 @@ import {
   Check,
   CheckCircle2,
   CircleDot,
+  ChevronDown,
 } from 'lucide-react';
 import { FOOD_PRESET_IMAGES } from '@/lib/storage';
 import { MAX_IMAGE_BYTES } from '@/lib/api';
 import { soundManager } from '@/lib/audio';
+import { DEFAULT_PROVINCE_ID, PROVINCES, normalizeProvinceId } from '@/lib/provinces';
 
 const MAX_IMAGE_MB = MAX_IMAGE_BYTES / (1024 * 1024);
 
@@ -34,6 +36,7 @@ export function AddEditRestaurantModal({
 }: AddEditRestaurantModalProps) {
   const [name, setName] = useState('');
   const [address, setAddress] = useState('');
+  const [province, setProvince] = useState(DEFAULT_PROVINCE_ID);
   const [imageUrl, setImageUrl] = useState('');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [previewObjectUrl, setPreviewObjectUrl] = useState('');
@@ -65,12 +68,14 @@ export function AddEditRestaurantModal({
     if (initialData) {
       setName(initialData.name || '');
       setAddress(initialData.address || '');
+      setProvince(normalizeProvinceId(initialData.province));
       setImageUrl(initialData.imageUrl || '');
       setEaten(initialData.eaten || false);
       setNote(initialData.note || '');
     } else {
       setName('');
       setAddress('');
+      setProvince(DEFAULT_PROVINCE_ID);
       setImageUrl('');
       setEaten(false);
       setNote('');
@@ -161,6 +166,8 @@ export function AddEditRestaurantModal({
       id: initialData?.id || 'res-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
       name: name.trim(),
       address: address.trim(),
+      province: normalizeProvinceId(province),
+      category: initialData?.category,
       imageUrl: selectedFile ? '' : imageUrl.trim(),
       eaten,
       eatenAt: eaten ? initialData?.eatenAt || new Date().toISOString() : undefined,
@@ -369,6 +376,27 @@ export function AddEditRestaurantModal({
 
             <div>
               <label className="block font-bold text-xs text-[var(--color-text-primary)] mb-1">
+                Tỉnh / Thành phố
+              </label>
+              <div className="relative">
+                <MapPin className="w-4 h-4 text-[var(--color-primary)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <select
+                  value={province}
+                  onChange={(e) => setProvince(e.target.value)}
+                  className="w-full appearance-none pl-9 pr-9 py-2.5 rounded-xl bg-[var(--color-surface)] border border-[var(--color-border)] text-xs font-bold text-[var(--color-text-primary)] focus:outline-none focus:border-[var(--color-primary)] focus:ring-2 focus:ring-[var(--color-primary-light)] cursor-pointer"
+                >
+                  {PROVINCES.map((prov) => (
+                    <option key={prov.id} value={prov.id}>
+                      {prov.label}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown className="w-4 h-4 text-stone-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              </div>
+            </div>
+
+            <div>
+              <label className="block font-bold text-xs text-[var(--color-text-primary)] mb-1">
                 Địa chỉ quán
               </label>
               <div className="relative">
@@ -430,31 +458,37 @@ export function AddEditRestaurantModal({
           </div>
 
           {/* Modal Footer Buttons */}
-          <div className="pt-3 border-t border-[var(--color-border)] flex items-center justify-end gap-2.5">
-            <button
-              type="button"
-              disabled={isSaving}
-              onClick={() => {
-                soundManager.playClick();
-                onClose();
-              }}
-              className="px-4 py-2.5 rounded-xl border border-[var(--color-border)] text-xs font-bold text-[var(--color-text-secondary)] hover:bg-[var(--color-surface-subtle)] disabled:opacity-50"
-            >
-              Hủy bỏ
-            </button>
-            <button
-              type="submit"
-              disabled={!name.trim() || isSaving}
-              className="btn-primary px-6 py-2.5 text-xs font-bold disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              {isSaving
-                ? hasPendingUpload
-                  ? 'Đang tải ảnh & lưu...'
-                  : 'Đang lưu...'
-                : initialData
-                ? 'Lưu thay đổi'
-                : 'Thêm vào danh sách'}
-            </button>
+          <div className="pt-3.5 border-t border-[var(--color-border)] flex flex-col gap-3">
+            <div className="text-[11px] text-[var(--color-text-muted)] flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5 text-[var(--color-primary)] shrink-0" />
+              <span>Phân loại quán sẽ được AI tự động nhận diện khi lưu</span>
+            </div>
+            <div className="flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                disabled={isSaving}
+                onClick={() => {
+                  soundManager.playClick();
+                  onClose();
+                }}
+                className="px-4 py-2.5 rounded-xl border border-[var(--color-border)] text-xs font-bold text-[var(--color-text-secondary)] hover:bg-[var(--color-surface-subtle)] disabled:opacity-50 whitespace-nowrap shrink-0"
+              >
+                Hủy bỏ
+              </button>
+              <button
+                type="submit"
+                disabled={!name.trim() || isSaving}
+                className="btn-primary px-6 py-2.5 text-xs font-bold disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+              >
+                {isSaving
+                  ? hasPendingUpload
+                    ? 'Đang tải ảnh, AI phân loại & lưu...'
+                    : 'Đang AI phân loại & lưu...'
+                  : initialData
+                  ? 'Lưu thay đổi'
+                  : 'Thêm vào danh sách'}
+              </button>
+            </div>
           </div>
         </form>
       </div>
